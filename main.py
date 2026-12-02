@@ -1,0 +1,355 @@
+from autointelligence.measurement.dataset import MeasurementDataset
+from autointelligence.measurement.sampling import analyze_sampling
+from autointelligence.measurement.quality import analyze_jitter, detect_missing_samples
+from autointelligence.measurement.signal import Signal
+from autointelligence.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal
+
+dataset = MeasurementDataset.from_csv("data/sample/aeb_measurement.csv")
+
+signal = dataset.get_signal("vehicle_speed")
+
+statistics = analyze_sampling(signal.timestamps)
+
+print(f"Signal: {signal.name}")
+print(f"Sample count: {statistics.sample_count}")
+
+print(
+    f"Mean interval: "
+    f"{statistics.mean_interval:.4f} s"
+)
+
+print(
+    f"Median interval: "
+    f"{statistics.median_interval:.4f} s"
+)
+
+print(
+    f"Sampling frequency: "
+    f"{statistics.sampling_frequency:.2f} Hz"
+)
+
+print(f"Uniform sampling: {statistics.is_uniform}")
+
+# jitter analysis part comes
+jitter = analyze_jitter(
+    signal.timestamps,
+    expected_interval=0.01,
+)
+
+print("\n--- Sampling Jitter Analysis ---")
+
+print(
+    f"Reference interval: "
+    f"{jitter.reference_interval * 1000:.4f} ms"
+)
+
+print(
+    f"Mean absolute jitter: "
+    f"{jitter.mean_absolute_jitter * 1000:.4f} ms"
+)
+
+print(
+    f"Maximum absolute jitter: "
+    f"{jitter.max_absolute_jitter * 1000:.4f} ms"
+)
+
+print(
+    f"RMS jitter: "
+    f"{jitter.rms_jitter * 1000:.4f} ms"
+)
+
+print(
+    f"Maximum relative jitter: "
+    f"{jitter.max_relative_jitter_percent:.2f}%"
+)
+
+# temporary demonstration for irregular timestamps
+
+irregular_timestamps = [
+    0.000,
+    0.011,
+    0.019,
+    0.032,
+    0.041,
+    0.050,
+]
+
+result = analyze_jitter(
+    irregular_timestamps,
+    expected_interval=0.01,
+)
+
+print("\n--- Irregular Sampling Analysis ---")
+
+print(
+    f"Mean absolute jitter: "
+    f"{result.mean_absolute_jitter * 1000:.2f} ms"
+)
+
+print(
+    f"Maximum absolute jitter: "
+    f"{result.max_absolute_jitter * 1000:.2f} ms"
+)
+
+print(
+    f"RMS jitter: "
+    f"{result.rms_jitter * 1000:.2f} ms"
+)
+
+print(
+    f"Maximum relative jitter: "
+    f"{result.max_relative_jitter_percent:.2f}%"
+)
+
+
+# Missing sample detection demonstration
+
+missing_sample_timestamps = [0.00,0.01,0.02,0.05,0.06]
+
+missing_result = detect_missing_samples(
+    missing_sample_timestamps,
+    expected_interval=0.01,
+)
+
+print("\n--- Missing Sample Detection ---")
+
+print(
+    f"Reference interval: "
+    f"{missing_result.reference_interval * 1000:.2f} ms"
+)
+
+print(
+    f"Recorded samples: "
+    f"{missing_result.recorded_sample_count}"
+)
+
+print(
+    f"Abnormal gaps: "
+    f"{missing_result.gap_count}"
+)
+
+print(
+    f"Estimated missing samples: "
+    f"{missing_result.estimated_missing_samples}"
+)
+
+print(
+    f"Unexplained gaps: "
+    f"{missing_result.unexplained_gap_count}"
+)
+
+completeness = missing_result.estimated_completeness_percent
+
+if completeness is None:
+    print("Estimated completeness: Unknown")
+else:
+    print(f"Estimated completeness: {completeness:.2f}%")
+
+for gap in missing_result.gaps:
+
+    print("\n--- Gap Details ---")
+
+    print(
+        f"Start timestamp: "
+        f"{gap.start_timestamp * 1000:.2f} ms"
+    )
+
+    print(
+        f"End timestamp: "
+        f"{gap.end_timestamp * 1000:.2f} ms"
+    )
+
+    print(
+        f"Observed interval: "
+        f"{gap.observed_interval * 1000:.2f} ms"
+    )
+
+    print(
+        f"Estimated missing samples: "
+        f"{gap.estimated_missing_samples}"
+    )
+
+    print(
+        f"Classification: "
+        f"{gap.classification}"
+    )
+
+
+
+# demonstartion of synchronization
+
+speed_signal = Signal(
+    name="vehicle_speed",
+    timestamps=[0.00, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06],
+    values=[50, 50, 49, 48, 47, 45, 43],
+)
+
+radar_signal = Signal(
+    name="relative_distance",
+    timestamps=[0.00, 0.02, 0.04, 0.06],
+    values=[30, 29, 28, 27],
+)
+
+aeb_signal = Signal(
+    name="aeb_state",
+    timestamps=[0.005, 0.015, 0.025, 0.035,
+                0.045, 0.055, 0.065],
+    values=["OFF", "OFF", "OFF", "ON",
+            "ON", "ON", "ON"],
+)
+
+signals = [speed_signal, radar_signal, aeb_signal]
+
+timeline = create_common_timeline(signals, target_frequency=100)
+
+print("\n--- Common Timeline Generation ---")
+
+print(f"Target frequency: 100 Hz")
+print(f"Target sample count: {len(timeline)}")
+
+print( f"Start time: {timeline[0] * 1000:.2f} ms" )
+print( f"End time: {timeline[-1] * 1000:.2f} ms" ) 
+print( "Common timeline (ms):", [round(t * 1000, 2) for t in timeline])
+
+
+# Interpolation of numeric resampling demonstration
+
+speed = Signal(
+    name="vehicle_speed",
+    timestamps=[0.0, 0.01, 0.02, 0.03, 0.04],
+    values=[50, 49, 48, 47, 46],
+)
+
+distance = Signal(
+    name="relative_distance",
+    timestamps=[0.0, 0.02, 0.04],
+    values=[40, 38, 36],
+)
+
+common_timeline = create_common_timeline([speed, distance], target_frequency=100) 
+speed_result = resample_numeric_signal(speed, common_timeline) 
+distance_result = resample_numeric_signal( distance, common_timeline)
+
+print("\n--- Numeric Signal Synchronization ---")
+
+print(
+    f"{'Time(ms)':<12}"
+    f"{'Speed':<12}"
+    f"{'Distance':<12}"
+    f"{'Distance source'}"
+)
+
+for index, timestamp in enumerate(common_timeline):
+
+    source = (
+        "Interpolated"
+        if distance_result.interpolated_mask[index]
+        else "Measured"
+    )
+
+    print(
+        f"{timestamp * 1000:<12.1f}"
+        f"{speed_result.signal.values[index]:<12.2f}"
+        f"{distance_result.signal.values[index]:<12.2f}"
+        f"{source}"
+    )
+
+
+
+# Combining numeric resampling with categorical resampling
+
+vehicle_speed = Signal(
+    name="vehicle_speed",
+    timestamps=[0.0, 0.01, 0.02, 0.03, 0.04],
+    values=[50, 49, 48, 47, 46],
+)
+
+ttc_signal = Signal(
+    name="ttc",
+    timestamps=[0.0, 0.02, 0.04],
+    values=[2.5, 1.5, 0.5],
+)
+
+aeb_state = Signal(
+    name="aeb_state",
+    timestamps=[0.0, 0.02, 0.04],
+    values=["OFF", "ON", "ON"],
+)
+
+common_timeline = create_common_timeline([vehicle_speed, ttc_signal, aeb_state], target_frequency=100) 
+speed_result = resample_numeric_signal(vehicle_speed, common_timeline) 
+ttc_result = resample_numeric_signal(ttc_signal, common_timeline) 
+aeb_result = resample_categorical_signal(aeb_state, common_timeline)
+
+print("\n--- Mixed Signal Synchronization ---")
+
+print(
+    f"{'Time(ms)':<12}"
+    f"{'Speed':<12}"
+    f"{'TTC':<12}"
+    f"{'AEB State':<12}"
+    f"{'State source'}"
+)
+
+for index, timestamp in enumerate(common_timeline):
+
+    state_source = (
+        "Forward-filled"
+        if aeb_result.interpolated_mask[index]
+        else "Measured"
+    )
+
+    print(
+        f"{timestamp * 1000:<12.1f}"
+        f"{speed_result.signal.values[index]:<12.2f}"
+        f"{ttc_result.signal.values[index]:<12.2f}"
+        f"{aeb_result.signal.values[index]:<12}"
+        f"{state_source}"
+    )
+
+# Gap-aware numeric interpolation resampling demonstartion
+
+ttc_with_gaps = Signal(
+    name="ttc",
+    timestamps=[0.0, 0.02, 0.10],
+    values=[3.0, 2.0, 1.0],
+)
+
+target_timestamps = [
+    0.0, 0.01, 0.02,
+    0.03, 0.04, 0.05,
+    0.06, 0.07, 0.08,
+    0.09, 0.10,
+]
+
+gap_result = resample_numeric_signal(
+    ttc_with_gaps,
+    target_timestamps,
+    max_interpolation_gap=0.03,
+)
+
+print("\n--- Gap-Aware Numeric Resampling ---")
+
+print(
+    f"{'Time(ms)':<12}"
+    f"{'TTC(s)':<15}"
+    f"{'Provenance'}"
+)
+
+for timestamp, value, source in zip(
+    gap_result.signal.timestamps,
+    gap_result.signal.values,
+    gap_result.provenance,
+):
+
+    displayed_value = (
+        "None"
+        if value is None
+        else f"{value:.2f}"
+    )
+
+    print(
+        f"{timestamp * 1000:<12.1f}"
+        f"{displayed_value:<15}"
+        f"{source}"
+    )
