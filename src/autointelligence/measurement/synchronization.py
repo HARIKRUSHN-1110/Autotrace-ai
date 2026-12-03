@@ -83,13 +83,13 @@ class ResamplingResult:
     signal: Signal
     interpolated_mask: List[bool]
 
-# interpolated_mask : need to distinguish original measurements from estimated measurements and unavailable measurements.
-# Unavailable measurement(None) means insufficient acceptable evidence to estimate a value.
-# E.g. timestamps = [0.00, 0.01, 0.02, None, 0.04]
-#      values = [40.0, 39.0, 38.0, 37.0, 36.0]
-#      interpolated_mask = [False, True, False, False, False]
+    # interpolated_mask : need to distinguish original measurements from estimated measurements and unavailable measurements.
+    # Unavailable measurement(None) means insufficient acceptable evidence to estimate a value.
+    # E.g. timestamps = [0.00, 0.01, 0.02, None, 0.04]
+    #      values = [40.0, 39.0, 38.0, 37.0, 36.0]
+    #      interpolated_mask = [False, True, False, False, False]
 
-# Note: AI agent should be able to identify whether its values are based on recorded evidence or interpolated estimates.
+    # Note: AI agent should be able to identify whether its values are based on recorded evidence or interpolated estimates.
 
     # now new properties will produce:
     #           unavailable_mask = [False, False, True, True, False]
@@ -234,6 +234,7 @@ def resample_numeric_signal(
 def resample_categorical_signal(
     signal: Signal,
     target_timestamps: Sequence[float],
+    max_hold_duration: float | None=None,
 ) -> ResamplingResult:
 
     validate_timestamps(signal.timestamps)
@@ -250,6 +251,16 @@ def resample_categorical_signal(
 
     if not (is_string_signal or is_boolean_signal):
         raise ValueError(f"Signal '{signal.name}' must contain " "only string or only boolean values.")
+    
+    if max_hold_duration is not None:
+
+        if (
+            not isinstance(max_hold_duration, Real)
+            or isinstance(max_hold_duration, bool)
+            or not math.isfinite(max_hold_duration)
+            or max_hold_duration <= 0
+        ):
+            raise ValueError("Maximum holding duration must be " "finite and positive.")
 
     source_times = signal.timestamps
     source_values = signal.values
@@ -268,6 +279,25 @@ def resample_categorical_signal(
         # bisect_right: In forward filling, only need the latest available measurement at or before our target timestamp.
         
         index = bisect_right(source_times, target_time) - 1
+    
+        # Calculate age of previous measurement
+        measurement_age = (target_time - source_times[index])
+
+        # Prevent stale measurements
+        if (
+            max_hold_duration is not None
+            and measurement_age > max_hold_duration
+            and not math.isclose(
+                measurement_age,
+                max_hold_duration,
+                rel_tol=1e-9,
+                abs_tol=0.0,
+            )
+        ):
+            resampled_values.append(None)
+            interpolated_mask.append(False)
+
+            continue    
 
         selected_value = source_values[index]
 

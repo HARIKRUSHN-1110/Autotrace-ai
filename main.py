@@ -343,9 +343,57 @@ for timestamp, value, source in zip(
 ):
 
     displayed_value = (
-        "None"
+        "unavailable"
         if value is None
         else f"{value:.2f}"
+    )
+
+    print(
+        f"{timestamp * 1000:<12.1f}"
+        f"{displayed_value:<15}"
+        f"{source}"
+    )
+
+
+# Practical demonstration of maximum hold duration of categorical resamplings
+
+aeb_with_gaps = Signal(
+    name="aeb_state",
+    timestamps=[0.0, 0.02, 0.10],
+    values=["OFF", "OFF", "ON"],
+)
+
+target_timestamps = [
+    0.0, 0.01, 0.02,
+    0.03, 0.04, 0.05,
+    0.06, 0.07, 0.08,
+    0.09, 0.10,
+]
+
+hold_result = resample_categorical_signal(
+    aeb_with_gaps,
+    target_timestamps,
+    max_hold_duration=0.02,
+)
+
+print("\n--- Gap-Aware Categorical Resampling ---")
+
+print(
+    f"{'Time(ms)':<12}"
+    f"{'AEB State':<15}"
+    f"{'Provenance'}"
+)
+
+for timestamp, value, source in zip(
+    hold_result.signal.timestamps,
+    hold_result.signal.values,
+    hold_result.provenance,
+):
+
+    displayed_value = (
+        "unavailable"
+        if value is None
+        else str(value)
     )
 
     print(

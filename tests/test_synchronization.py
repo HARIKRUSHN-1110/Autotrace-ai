@@ -2,6 +2,7 @@
 # unit tests for numeric interpolation: 15 test cases
 # unit test cases for categorical interpolation: 17 test cases
 # unit test cases for gap-aware interpolation: 8 unit tests
+# unit tests for maximum holding duration tests for categorical samples: 13 unit tests
 import pytest
 from autointelligence.measurement.signal import Signal
 from autointelligence.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal
@@ -737,3 +738,168 @@ def test_gap_protection_preserves_source_signal():
 
     assert signal.timestamps == [0.0, 0.10]
     assert signal.values == [3.0, 1.0]
+
+
+# maximum holding duration unit tests for categorical resamplings
+
+def test_forward_filling_within_hold_duration():
+
+    signal = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.10],
+        values=["OFF", "ON"],
+    )
+
+    result = resample_categorical_signal(
+        signal,
+        [0.01],
+        max_hold_duration=0.02,
+    )
+
+    assert result.signal.values == ["OFF"]
+    assert result.provenance == ["estimated"]
+
+
+def test_stale_categorical_value_blocked():
+
+    signal = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.10],
+        values=["OFF", "ON"],
+    )
+
+    result = resample_categorical_signal(
+        signal,
+        [0.05],
+        max_hold_duration=0.02,
+    )
+
+    assert result.signal.values == [None]
+    assert result.unavailable_mask == [True]
+    assert result.provenance == ["unavailable"]
+
+
+def test_forward_filling_at_maximum_hold_duration():
+
+    signal = Signal(
+        name="aeb_state",
+        timestamps=[0.01, 0.10],
+        values=["OFF", "ON"],
+    )
+
+    result = resample_categorical_signal(
+        signal,
+        [0.03],
+        max_hold_duration=0.02,
+    )
+
+    assert result.signal.values == ["OFF"]
+    assert result.provenance == ["estimated"]
+
+
+def test_measured_categorical_values_preserved():
+
+    signal = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.10],
+        values=["OFF", "ON"],
+    )
+
+    result = resample_categorical_signal(
+        signal,
+        [0.0, 0.05, 0.10],
+        max_hold_duration=0.02,
+    )
+
+    assert result.signal.values == [ "OFF", None, "ON"]
+    assert result.provenance == ["measured", "unavailable", "measured"]
+
+def test_hold_duration_resets_after_new_measurement():
+
+    signal = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.04, 0.10],
+        values=["OFF", "ON", "OFF"],
+    )
+
+    result = resample_categorical_signal(
+        signal,
+        [0.03, 0.05, 0.07],
+        max_hold_duration=0.02,
+    )
+
+    assert result.signal.values == [None, "ON", None]
+    assert result.provenance == ["unavailable", "estimated", "unavailable"]
+
+
+def test_boolean_signal_hold_duration():
+
+    signal = Signal(
+        name="brake_active",
+        timestamps=[0.0, 0.10],
+        values=[False, True],
+    )
+
+    result = resample_categorical_signal(
+        signal,
+        [0.0, 0.01, 0.05, 0.10],
+        max_hold_duration=0.02,
+    )
+
+    assert result.signal.values == [False, False, None, True] 
+    assert result.provenance == ["measured", "estimated", "unavailable", "measured"]
+
+
+def test_forward_filling_without_hold_limit():
+
+    signal = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.10],
+        values=["OFF", "ON"],
+    )
+
+    result = resample_categorical_signal(signal, [0.05])
+    assert result.signal.values == ["OFF"]
+
+
+@pytest.mark.parametrize(
+    "invalid_duration",
+    [0.0, -0.01, float("nan"), float("inf"), True],
+)
+def test_invalid_maximum_hold_duration(invalid_duration):
+
+    signal = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.10],
+        values=["OFF", "ON"],
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="Maximum holding duration",
+    ):
+        resample_categorical_signal(
+            signal,
+            [0.01],
+            max_hold_duration=invalid_duration,
+        )
+
+
+def test_hold_protection_preserves_original_signal():
+
+    signal = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.10],
+        values=["OFF", "ON"],
+    )
+
+    result = resample_categorical_signal(
+        signal,
+        [0.0, 0.05, 0.10],
+        max_hold_duration=0.02,
+    )
+
+    assert signal.timestamps == [0.0, 0.10]
+    assert signal.values == ["OFF", "ON"]
+    assert result.signal.timestamps == [0.0, 0.05, 0.10]
+    assert result.signal is not signal
