@@ -1,7 +1,6 @@
 # this is dummy datset that called from sample csv file for assering on the first day, can be deleted later
 
-from autointelligence.measurement.dataset import MeasurementDataset
-
+from autotraceai.measurement.dataset import MeasurementDataset
 
 DATASET_PATH = "data/sample/aeb_measurement.csv"
 

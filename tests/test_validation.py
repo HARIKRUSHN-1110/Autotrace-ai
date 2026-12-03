@@ -1,7 +1,7 @@
 # this file validates different different timestamps and cases
 import pytest
 
-from autointelligence.measurement.validation import validate_timestamps
+from autotraceai.measurement.validation import validate_timestamps
 
 # pytest.raises(): Previously we manually tested exceptions using try and except. Now used a more professional pytest features.
 def test_valid_timestamps():

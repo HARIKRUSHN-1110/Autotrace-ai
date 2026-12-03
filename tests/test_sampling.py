@@ -1,5 +1,5 @@
 import pytest
-from autointelligence.measurement.sampling import analyze_sampling
+from autotraceai.measurement.sampling import analyze_sampling
 
 def test_uniform_sampling():
     result = analyze_sampling(

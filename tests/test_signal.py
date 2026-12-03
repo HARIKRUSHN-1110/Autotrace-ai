@@ -1,6 +1,6 @@
 # temporary file for intial testing, can be deleted later
 import pytest
-from src.autointelligence.measurement.signal import Signal
+from src.autotraceai.measurement.signal import Signal
 
 
 def test_signal_creation():

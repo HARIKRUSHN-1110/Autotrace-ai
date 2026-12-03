@@ -1,7 +1,7 @@
 # unit test cases for jitter analysis and missing timestamps
 
 import pytest
-from autointelligence.measurement.quality import analyze_jitter, detect_missing_samples
+from autotraceai.measurement.quality import analyze_jitter, detect_missing_samples
 
 def test_zero_jitter():
     result = analyze_jitter(

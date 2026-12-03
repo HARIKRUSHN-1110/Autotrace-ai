@@ -4,8 +4,8 @@
 # unit test cases for gap-aware interpolation: 8 unit tests
 # unit tests for maximum holding duration tests for categorical samples: 13 unit tests
 import pytest
-from autointelligence.measurement.signal import Signal
-from autointelligence.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal
+from autotraceai.measurement.signal import Signal
+from autotraceai.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal
 
 
 def test_uniform_common_timeline():
