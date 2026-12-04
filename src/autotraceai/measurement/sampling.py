@@ -28,14 +28,10 @@ def analyze_sampling(
     validate_timestamps(timestamps)
 
     if len(timestamps) < 2:
-        raise ValueError(
-            "At least two timestamps are required."
-        )
+        raise ValueError("At least two timestamps are required.")
 
     if not math.isfinite(tolerance) or tolerance < 0:
-        raise ValueError(
-            "Tolerance must be finite and non-negative."
-        )
+        raise ValueError("Tolerance must be finite and non-negative." )
 
     intervals = [timestamps[i] - timestamps[i - 1] for i in range(1, len(timestamps))]
 

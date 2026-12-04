@@ -20,7 +20,7 @@ class JitterStatistics:
 
 # expected_interval: float | None = None will allow to operate in two different situations.
 
-# Situation 1 — if the configured sampling frequency is known already. Suppose atest engineer tells us that the measurement system records at 100 Hz, then can explicitly provide its expected interval of 0.01 seconds.
+# Situation 1 — if the configured sampling frequency is known already. Suppose a test engineer tells us that the measurement system records at 100 Hz, then can explicitly provide its expected interval of 0.01 seconds.
 # Situation 2 — if  the configured sampling frequency is unknown. like we might receive a CSV measurement file without any recording configuration or metadata. In this situation, estimating the reference interval using the median sampling interval.
 
 def analyze_jitter(
@@ -42,9 +42,7 @@ def analyze_jitter(
         not math.isfinite(reference_interval)
         or reference_interval <= 0
     ):
-        raise ValueError(
-            "Reference interval must be finite and positive."
-        )
+        raise ValueError("Reference interval must be finite and positive.")
     
     # Calculates individual interval deviations
     deviations = [
@@ -52,22 +50,13 @@ def analyze_jitter(
         for interval in sampling.intervals
     ]
 
-    absolute_deviations = [
-        abs(deviation)
-        for deviation in deviations
-    ]
+    absolute_deviations = [abs(deviation) for deviation in deviations]
 
     mean_absolute_jitter = mean(absolute_deviations)
-
     max_absolute_jitter = max(absolute_deviations)
 
     # RMS gives greater weight to larger deviations than the mean absolute jitter does.
-    rms_jitter = math.sqrt(
-        mean([
-            deviation ** 2
-            for deviation in deviations
-        ])
-    )
+    rms_jitter = math.sqrt(mean([deviation ** 2 for deviation in deviations ]))
 
     max_relative_jitter_percent = (max_absolute_jitter / reference_interval) * 100
 
@@ -121,6 +110,7 @@ def detect_missing_samples(
 
     reference_is_estimated = expected_interval is None
 
+    # Expected time between samples if it was not predefined by engineers.
     reference_interval = (
         sampling.median_interval
         if expected_interval is None
@@ -133,33 +123,27 @@ def detect_missing_samples(
         or not math.isfinite(reference_interval)
         or reference_interval <= 0
     ):
-        raise ValueError(
-            "Reference interval must be finite and positive."
-        )
+        raise ValueError("Reference interval must be finite and positive.")
 
     if (
         not math.isfinite(gap_threshold)
         or not 1.0 < gap_threshold <= 2.0
     ):
-        raise ValueError(
-            "Gap threshold must be greater than 1 "
-            "and at most 2."
-        )
+        raise ValueError("Gap threshold must be greater than 1 and at most 2.")
 
     if (
         not math.isfinite(ratio_tolerance)
         or not 0 <= ratio_tolerance < 0.5
     ):
-        raise ValueError(
-            "Ratio tolerance must be between "
-            "0 (inclusive) and 0.5 (exclusive)."
-        )
+        raise ValueError("Ratio tolerance must be between 0 (inclusive) and 0.5 (exclusive).")
 
     gaps: List[SamplingGap] = []
 
     total_missing = 0
     unexplained_gap_count = 0
 
+    # here interval means observed interval
+    
     for index, interval in enumerate(sampling.intervals):
 
         ratio = interval / reference_interval

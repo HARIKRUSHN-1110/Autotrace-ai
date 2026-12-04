@@ -98,10 +98,7 @@ class ResamplingResult:
 
     @property
     def unavailable_mask(self) -> List[bool]:
-        return [
-            value is None
-            for value in self.signal.values
-        ]
+        return [value is None for value in self.signal.values]
 
     @property
     def provenance(self) -> List[str]:
@@ -126,16 +123,16 @@ def resample_numeric_signal(
     validate_timestamps(target_timestamps)
 
     if not signal.timestamps: 
-        raise ValueError( "Source signal must not be empty.") 
+        raise ValueError("Source signal must not be empty.") 
     
     if len(signal.timestamps) != len(signal.values): 
-        raise ValueError( "Source timestamps and values must have equal length.") 
+        raise ValueError("Source timestamps and values must have equal length.") 
     
     if not signal.is_numeric: 
-        raise ValueError( f"Signal '{signal.name}' must be numeric.")
+        raise ValueError(f"Signal '{signal.name}' must be numeric.")
     
     if not all(math.isfinite(value) for value in signal.values):
-        raise ValueError( "Source values must be finite.")
+        raise ValueError("Source values must be finite.")
     
     if max_interpolation_gap is not None:
 
@@ -250,7 +247,7 @@ def resample_categorical_signal(
     is_boolean_signal = all(isinstance(value, bool) for value in signal.values )
 
     if not (is_string_signal or is_boolean_signal):
-        raise ValueError(f"Signal '{signal.name}' must contain " "only string or only boolean values.")
+        raise ValueError(f"Signal '{signal.name}' must contain only string or only boolean values.")
     
     if max_hold_duration is not None:
 
@@ -260,7 +257,7 @@ def resample_categorical_signal(
             or not math.isfinite(max_hold_duration)
             or max_hold_duration <= 0
         ):
-            raise ValueError("Maximum holding duration must be " "finite and positive.")
+            raise ValueError("Maximum holding duration must be finite and positive.")
 
     source_times = signal.timestamps
     source_values = signal.values

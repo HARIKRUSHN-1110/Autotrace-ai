@@ -1,4 +1,4 @@
-# this is dummy dataset created for testing only on first day to check wheather working or not.
+# this is dataset created for testing only on first day to check wheather working or not.
 
 from typing import Dict, List
 import pandas as pd
@@ -20,9 +20,7 @@ class MeasurementDataset:
         dataframe = pd.read_csv(file_path, comment="#")
 
         if "timestamp" not in dataframe.columns:
-            raise ValueError(
-                "CSV file must contain a 'timestamp' column."
-            )
+            raise ValueError("CSV file must contain a 'timestamp' column." )
 
         timestamps = dataframe["timestamp"].tolist()
 
