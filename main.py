@@ -2,7 +2,7 @@ from autotraceai.measurement.dataset import MeasurementDataset
 from autotraceai.measurement.sampling import analyze_sampling
 from autotraceai.measurement.quality import analyze_jitter, detect_missing_samples
 from autotraceai.measurement.signal import Signal
-from autotraceai.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal
+from autotraceai.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal, synchronize_signals
 
 dataset = MeasurementDataset.from_csv("data/sample/aeb_measurement.csv")
 
@@ -401,3 +401,71 @@ for timestamp, value, source in zip(
         f"{displayed_value:<15}"
         f"{source}"
     )
+
+# complete synchronization pipeline using all signals in single function
+
+
+speed_signal = Signal(
+    name="vehicle_speed",
+    timestamps=[0.0, 0.02, 0.04, 0.06, 0.08, 0.10],
+    values=[50, 49, 48, 46, 44, 42],
+)
+
+ttc_signal = Signal(
+    name="ttc",
+    timestamps=[0.0, 0.02, 0.10],
+    values=[3.0, 2.0, 1.0],
+)
+
+aeb_signal = Signal(
+    name="aeb_state",
+    timestamps=[0.0, 0.02, 0.06, 0.10],
+    values=["OFF", "OFF", "ON", "ON"],
+)
+
+synchronized = synchronize_signals(
+    signals=[
+        speed_signal,
+        ttc_signal,
+        aeb_signal,
+    ],
+    target_frequency=100,
+    max_interpolation_gap=0.03,
+    max_hold_duration=0.02,
+)
+
+print("\n--- Multi-Signal Synchronization ---")
+
+print(f"Target frequency: {synchronized.target_frequency} Hz")
+print(f"Sample count: {synchronized.sample_count}")
+print(f"Signals: {synchronized.signal_names}")
+
+print(
+    f"\n{'Time(ms)':<12}"
+    f"{'Speed':<15}"
+    f"{'TTC':<15}"
+    f"{'AEB State':<15}"
+)
+
+for index, timestamp in enumerate(synchronized.timestamps):
+
+    row = f"{timestamp * 1000:<12.1f}"
+
+    for name in synchronized.signal_names:
+
+        result = synchronized.get_result(name)
+
+        value = result.signal.values[index]
+
+        if value is None:
+            displayed_value = "Unavailable"
+
+        elif isinstance(value, (int, float)):
+            displayed_value = f"{value:.2f}"
+
+        else:
+            displayed_value = str(value)
+
+        row = row + f"{displayed_value:<15}"
+
+    print(row)

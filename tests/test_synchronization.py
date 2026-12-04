@@ -3,9 +3,10 @@
 # unit test cases for categorical interpolation: 17 test cases
 # unit test cases for gap-aware interpolation: 8 unit tests
 # unit tests for maximum holding duration tests for categorical samples: 13 unit tests
+# unit tests after combining all signals in synchronization
 import pytest
 from autotraceai.measurement.signal import Signal
-from autotraceai.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal
+from autotraceai.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal, synchronize_signals
 
 
 def test_uniform_common_timeline():
@@ -903,3 +904,200 @@ def test_hold_protection_preserves_original_signal():
     assert signal.values == ["OFF", "ON"]
     assert result.signal.timestamps == [0.0, 0.05, 0.10]
     assert result.signal is not signal
+
+# unit tests for combining all signals into one signal_synchronization function
+
+
+def test_synchronize_mixed_signals():
+
+    speed = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.02, 0.04],
+        values=[50.0, 48.0, 46.0],
+    )
+
+    aeb = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.02, 0.04],
+        values=["OFF", "ON", "OFF"],
+    )
+
+    result = synchronize_signals([speed, aeb], target_frequency=100)
+
+    assert result.timestamps == pytest.approx([0.0, 0.01, 0.02, 0.03, 0.04])
+    assert result.get_result("vehicle_speed").signal.values == pytest.approx([50, 49, 48, 47, 46])
+    assert result.get_result("aeb_state").signal.values == ["OFF", "OFF", "ON", "ON", "OFF"]
+
+
+def test_synchronization_common_timestamps():
+
+    speed = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01, 0.02, 0.03],
+        values=[50, 49, 48, 47],
+    )
+
+    ttc = Signal(
+        name="ttc",
+        timestamps=[0.0, 0.03],
+        values=[3.0, 1.5],
+    )
+
+    result = synchronize_signals([speed, ttc], target_frequency=100)
+
+    for resampled in result.results.values():
+        assert resampled.signal.timestamps == (result.timestamps)
+
+def test_synchronization_numeric_gap_protection():
+
+    ttc = Signal(
+        name="ttc",
+        timestamps=[0.0, 0.02, 0.10],
+        values=[3.0, 2.0, 1.0],
+    )
+
+    result = synchronize_signals([ttc], target_frequency=100, max_interpolation_gap=0.03)
+    values = result.get_result("ttc").signal.values
+
+    assert values[1] == pytest.approx(2.5)
+    assert values[2] == 2.0
+    assert values[3] is None
+    assert values[-1] == 1.0
+
+
+def test_synchronization_categorical_hold_protection():
+
+    aeb = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.02, 0.10],
+        values=["OFF", "OFF", "ON"],
+    )
+
+    result = synchronize_signals([aeb], target_frequency=100, max_hold_duration=0.02)
+    values = result.get_result("aeb_state").signal.values
+
+    assert values[3] == "OFF"
+    assert values[4] == "OFF"
+    assert values[5] is None
+    assert values[-1] == "ON"
+
+
+def test_synchronization_preserves_provenance():
+
+    ttc = Signal(
+        name="ttc",
+        timestamps=[0.0, 0.02, 0.06],
+        values=[3.0, 2.0, 1.0],
+    )
+
+    result = synchronize_signals([ttc], target_frequency=100, max_interpolation_gap=0.03)
+    assert result.get_result("ttc").provenance == ["measured", "estimated", "measured", "unavailable", "unavailable", "unavailable", "measured"]
+
+
+def test_synchronization_result_metadata():
+
+    signal = Signal(
+        name="ttc",
+        timestamps=[0.0, 0.02],
+        values=[3.0, 2.0],
+    )
+
+    result = synchronize_signals([signal], target_frequency=100)
+
+    assert result.target_frequency == 100
+    assert result.sample_count == 3
+    assert result.signal_names == ["ttc"]
+
+
+def test_duplicate_signal_names_rejected():
+
+    first = Signal(
+        name="ttc",
+        timestamps=[0.0, 0.02],
+        values=[3.0, 2.0],
+    )
+
+    second = Signal(
+        name="ttc",
+        timestamps=[0.0, 0.02],
+        values=[4.0, 3.0],
+    )
+
+    with pytest.raises(ValueError, match="Duplicate signal names"):
+        synchronize_signals([first, second], target_frequency=100)
+
+
+def test_empty_synchronization_input():
+
+    with pytest.raises(ValueError, match="At least one signal"):
+        synchronize_signals([], target_frequency=100)
+
+
+def test_missing_synchronized_signal():
+
+    signal = Signal(
+        name="ttc",
+        timestamps=[0.0, 0.02],
+        values=[3.0, 2.0],
+    )
+
+    result = synchronize_signals([signal], target_frequency=100)
+
+    with pytest.raises(KeyError, match="not found"):
+        result.get_result("vehicle_speed")
+
+
+def test_synchronization_preserves_original_signals():
+
+    speed = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.02],
+        values=[50, 48],
+    )
+
+    aeb = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.02],
+        values=["OFF", "ON"],
+    )
+
+    result = synchronize_signals([speed, aeb], target_frequency=100)
+
+    assert speed.timestamps == [0.0, 0.02]
+    assert speed.values == [50, 48]
+
+    assert aeb.timestamps == [0.0, 0.02]
+    assert aeb.values == ["OFF", "ON"]
+
+    assert result.get_result("vehicle_speed").signal is not speed
+    assert result.get_result("aeb_state").signal is not aeb
+
+
+def test_synchronization_non_overlapping_signals():
+
+    speed = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01],
+        values=[50, 48],
+    )
+
+    aeb = Signal(
+        name="aeb_state",
+        timestamps=[0.02, 0.03],
+        values=["OFF", "ON"],
+    )
+
+    with pytest.raises(ValueError, match="no overlapping"):
+        synchronize_signals([speed, aeb], target_frequency=100)
+
+
+def test_synchronization_invalid_gap_configuration():
+
+    signal = Signal(
+        name="ttc",
+        timestamps=[0.0, 0.02],
+        values=[3.0, 2.0],
+    )
+
+    with pytest.raises(ValueError, match="Maximum holding duration"):
+        synchronize_signals([signal], target_frequency=100, max_hold_duration=-0.01)

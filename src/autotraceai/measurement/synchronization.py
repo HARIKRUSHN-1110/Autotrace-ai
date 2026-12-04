@@ -317,3 +317,93 @@ def resample_categorical_signal(
         signal=resampled_signal,
         interpolated_mask=interpolated_mask,
     )
+
+# Multisignal Synchronization Dataclass : because existing ResamplingResult contains the result of resampling one individual signal. But synchronizing multiple signals simultaneously. therefore, need a higher-level container.
+
+
+@dataclass
+class SynchronizationResult:
+    timestamps: List[float]
+    target_frequency: float
+    results: dict[str, ResamplingResult]
+
+    @property
+    def signal_names(self) -> List[str]:
+        return list(self.results.keys())
+
+    @property
+    def sample_count(self) -> int:
+        return len(self.timestamps)
+
+    # below dictionary allows to access individual signals directly by their names.
+    def get_result(self, name: str) -> ResamplingResult:
+
+        if name not in self.results:
+            raise KeyError(f"Signal '{name}' not found.")
+
+        return self.results[name]
+
+
+def synchronize_signals(
+    signals: Sequence[Signal],
+    target_frequency: float,
+    max_interpolation_gap: float | None = None,
+    max_hold_duration: float | None = None,
+) -> SynchronizationResult:
+
+    # 1: Validating signal names because storing synchronization results in a dictionary, otherwise second result would overwrite the first one. and silently overwriting a measurement could destroy important evidence.
+    names = [signal.name for signal in signals]
+
+    if len(names) != len(set(names)):
+        raise ValueError("Duplicate signal names are not allowed.")
+
+    # 2: Validating gap protection setting
+    for limit, name in [
+        (max_interpolation_gap, "Maximum interpolation gap"),
+        (max_hold_duration, "Maximum holding duration"),
+    ]:
+        if limit is not None and (
+            not isinstance(limit, Real)
+            or isinstance(limit, bool)
+            or not math.isfinite(limit)
+            or limit <= 0
+        ):
+            raise ValueError(f"{name} must be finite and positive.")
+
+    # 3: Generating common timeline
+    timeline = create_common_timeline(
+        signals,
+        target_frequency,
+    )
+
+    results: dict[str, ResamplingResult] = {}
+
+    # 4: Resampling each signal
+    # Remember the is_numeric property implemented at the beginning of a project e.g. Signal-> vehicle_speed,	is_numeric-> True,	Selected method -> Linear interpolation, and same for all the signals
+    for signal in signals:
+
+        if signal.is_numeric:
+
+            resampling_result = resample_numeric_signal(
+                signal,
+                timeline,
+                max_interpolation_gap=max_interpolation_gap,
+            )
+
+        else:
+
+            resampling_result = resample_categorical_signal(
+                signal,
+                timeline,
+                max_hold_duration=max_hold_duration,
+            )
+
+        # 5: Store individual result
+        results[signal.name] = resampling_result
+
+    # Step 6: Return combined result
+    return SynchronizationResult(
+        timestamps=timeline,
+        target_frequency=target_frequency,
+        results=results,
+    )
