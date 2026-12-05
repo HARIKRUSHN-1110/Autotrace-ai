@@ -469,3 +469,52 @@ for index, timestamp in enumerate(synchronized.timestamps):
         row = row + f"{displayed_value:<15}"
 
     print(row)
+
+
+# demonstartion of connecting measuement dataset integration
+
+dataset = MeasurementDataset.from_csv("data/sample/aeb_measurement.csv")
+
+synchronized_dataset = dataset.synchronize(target_frequency=200, max_interpolation_gap=0.03, max_hold_duration=0.02)
+
+print("\n--- MeasurementDataset Synchronization ---")
+
+print(f"Original sample count: " f"{len(dataset.timestamps)}")
+print(f"Synchronized sample count: " f"{synchronized_dataset.sample_count}")
+print(f"Target frequency: " f"{synchronized_dataset.target_frequency} Hz")
+print(f"Signals: " f"{synchronized_dataset.signal_names}")
+
+print(
+    f"\n{'Time(ms)':<12}"
+    f"{'Speed':<12}"
+    f"{'Distance':<12}"
+    f"{'TTC':<12}"
+    f"{'AEB State':<12}"
+)
+
+for index, timestamp in enumerate(synchronized_dataset.timestamps):
+
+    row = f"{timestamp * 1000:<12.1f}"
+
+    for name in synchronized_dataset.signal_names:
+
+        result = synchronized_dataset.get_result(name)
+
+        value = result.signal.values[index]
+
+        if value is None:
+            displayed_value = "Unavailable"
+
+        elif isinstance(value, bool):
+            displayed_value = str(value)
+
+        elif isinstance(value, (int, float)):
+            displayed_value = f"{value:.2f}"
+
+        else:
+            displayed_value = str(value)
+
+        row += f"{displayed_value:<12}"
+
+    print(row)
+

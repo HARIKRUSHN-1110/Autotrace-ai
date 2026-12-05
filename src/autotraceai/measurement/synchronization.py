@@ -368,10 +368,7 @@ def synchronize_signals(
             raise ValueError(f"{name} must be finite and positive.")
 
     # 3: Generating common timeline
-    timeline = create_common_timeline(
-        signals,
-        target_frequency,
-    )
+    timeline = create_common_timeline(signals, target_frequency)
 
     results: dict[str, ResamplingResult] = {}
 
