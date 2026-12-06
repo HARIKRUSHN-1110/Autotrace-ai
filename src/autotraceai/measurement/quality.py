@@ -9,6 +9,8 @@ from .sampling import analyze_sampling
 from numbers import Real
 from .signal import Signal, SignalValue
 from .validation import validate_timestamps
+from typing import Mapping
+from .thresholds import SignalThreshold
 
 # Jitter Analysis
 @dataclass
@@ -355,3 +357,170 @@ def analyze_signal_values(signal: Signal) -> SignalValueQuality:
         invalid_count=invalid_count,
         issues=issues,
     )
+
+
+# Physical range validation
+
+# need "deviation" because we do not only want to determine whether a signal violates a threshold. We also want to know by how much.
+@dataclass
+class RangeViolation:
+    index: int
+    timestamp: float
+    value: float
+    violated_threshold: float
+    direction: str
+    deviation: float
+
+
+@dataclass
+class SignalRangeQuality:
+    signal_name: str
+    threshold: SignalThreshold
+    sample_count: int
+    evaluated_count: int
+    within_range_count: int
+    below_minimum_count: int
+    above_maximum_count: int
+    skipped_count: int
+    violations: List[RangeViolation]
+
+    @property
+    def violation_count(self) -> int:
+
+        return (self.below_minimum_count + self.above_maximum_count)
+    
+    @property
+    def compliance_percent(self) -> float | None:
+
+        if self.evaluated_count == 0:
+            return None
+
+        return (self.within_range_count / self.evaluated_count) * 100
+    
+    @property
+    def evaluation_coverage_percent(self) -> float | None:
+
+        if self.sample_count == 0:
+            return None
+
+        return (self.evaluated_count / self.sample_count) * 100
+    
+
+def validate_signal_range(
+    signal: Signal,
+    threshold: SignalThreshold,
+) -> SignalRangeQuality:
+
+    validate_timestamps(signal.timestamps)
+
+    if len(signal.timestamps) != len(signal.values):
+        raise ValueError("Signal timestamps and values must have equal length.")
+
+    evaluated_count = 0
+    within_range_count = 0
+    below_minimum_count = 0
+    above_maximum_count = 0
+    skipped_count = 0
+
+    violations: List[RangeViolation] = []
+
+    # Why to use classification again because before checking physical plausibility, need to establish whether the measurement is available and mathematically usable. For example, we cannot meaningfully check whether None lies between 0 and 250.
+    for index, (timestamp, value) in enumerate(zip(signal.timestamps, signal.values)):
+
+        classification, reason = (classify_signal_value(value))
+
+        # Step 1: Skip missing and invalid values
+        if classification != "valid":
+
+            skipped_count += 1
+            continue
+
+        # Step 2: Reject non-numeric measurements
+        if (not isinstance(value, Real) or isinstance(value, bool)):
+
+            raise ValueError(f"Signal '{signal.name}' must contain numeric values for range validation.")
+
+        evaluated_count += 1
+
+        # Step 3: Check minimum threshold
+        if (threshold.min_value is not None and value < threshold.min_value):
+
+            below_minimum_count += 1
+
+            violation = RangeViolation(
+                index=index,
+                timestamp=timestamp,
+                value=value,
+                violated_threshold=threshold.min_value,
+                direction="below_minimum",
+                deviation=threshold.min_value - value,
+            )
+
+            violations.append(violation)
+
+        # Step 4: Check maximum threshold
+        elif (threshold.max_value is not None and value > threshold.max_value):
+
+            above_maximum_count += 1
+
+            violation = RangeViolation(
+                index=index,
+                timestamp=timestamp,
+                value=value,
+                violated_threshold=threshold.max_value,
+                direction="above_maximum",
+                deviation=value - threshold.max_value,
+            )
+
+            violations.append(violation)
+
+        # Step 5: Measurement is within range
+        else:
+            within_range_count += 1
+
+    return SignalRangeQuality(
+        signal_name=signal.name,
+        threshold=threshold,
+        sample_count=len(signal.values),
+        evaluated_count=evaluated_count,
+        within_range_count=within_range_count,
+        below_minimum_count=below_minimum_count,
+        above_maximum_count=above_maximum_count,
+        skipped_count=skipped_count,
+        violations=violations,
+    )
+
+
+# Multi-signal engineering validation engine
+
+# Combinimg threshold validation for multiple signals as implemented individual signal validation. So, automating it for multiple signals, just as previously did with synchronization.
+
+def validate_signal_ranges(
+    signals: Sequence[Signal],
+    thresholds: Mapping[str, SignalThreshold],
+) -> dict[str, SignalRangeQuality]:
+
+    signal_names = [signal.name for signal in signals]
+
+    if len(signal_names) != len(set(signal_names)):
+        raise ValueError("Duplicate signal names are not allowed.")
+
+    unknown_signals = (set(thresholds) - set(signal_names))
+
+    if unknown_signals:
+        raise KeyError(f"Thresholds configured for unknown signals: " f"{sorted(unknown_signals)}")
+
+    results: dict[str, SignalRangeQuality] = {}
+
+    for signal in signals:
+
+        if signal.name not in thresholds:
+            continue
+
+        threshold = thresholds[signal.name]
+
+        result = validate_signal_range(signal, threshold)
+
+        results[signal.name] = result
+
+    return results

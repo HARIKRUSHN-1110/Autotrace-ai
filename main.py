@@ -3,6 +3,8 @@ from autotraceai.measurement.sampling import analyze_sampling
 from autotraceai.measurement.quality import analyze_jitter, detect_missing_samples, analyze_signal_values
 from autotraceai.measurement.signal import Signal
 from autotraceai.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal, synchronize_signals
+from autotraceai.measurement.quality import analyze_signal_values,validate_signal_ranges
+from autotraceai.measurement.thresholds import AEB_SIGNAL_THRESHOLDS
 
 dataset = MeasurementDataset.from_csv("data/sample/aeb_measurement.csv")
 
@@ -65,14 +67,7 @@ print(
 
 # temporary demonstration for irregular timestamps
 
-irregular_timestamps = [
-    0.000,
-    0.011,
-    0.019,
-    0.032,
-    0.041,
-    0.050,
-]
+irregular_timestamps = [0.000, 0.011, 0.019, 0.032, 0.041, 0.050]
 
 result = analyze_jitter(
     irregular_timestamps,
@@ -253,7 +248,6 @@ for index, timestamp in enumerate(common_timeline):
         f"{distance_result.signal.values[index]:<12.2f}"
         f"{source}"
     )
-
 
 
 # Combining numeric resampling with categorical resampling
@@ -550,3 +544,76 @@ for issue in quality.issues:
         f"Classification: {issue.classification}, "
         f"Reason: {issue.reason}"
     )
+
+
+# Now demonstrating complete engineering validation engine
+
+speed_signal = Signal(
+    name="vehicle_speed",
+    timestamps=[0.00, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09],
+    values=[50.2, 50.3, 350.0, 50.5, -15.0, None, 50.2, float("inf"), 50.1, 50.0],
+)
+
+ttc_signal = Signal(
+    name="ttc",
+    timestamps=[0.00, 0.01, 0.02, 0.03, 0.04],
+    values=[3.0, 2.5, -1.0, 25.0, 1.0, ])
+
+signals = [speed_signal, ttc_signal]
+
+selected_thresholds = {
+    signal.name: AEB_SIGNAL_THRESHOLDS[signal.name]
+    for signal in signals
+    if signal.name in AEB_SIGNAL_THRESHOLDS
+}
+
+range_results = validate_signal_ranges(signals, selected_thresholds)
+
+print("\n--- Engineering Range Validation ---")
+
+for signal in signals:
+
+    basic_quality = analyze_signal_values(signal)
+
+    range_quality = range_results[signal.name]
+
+    threshold = range_quality.threshold
+
+    print(f"\nSignal: {signal.name}")
+
+    print(
+        f"Allowed range: "
+        f"{threshold.min_value} to "
+        f"{threshold.max_value} "
+        f"{threshold.unit}"
+    )
+
+    print(f"Total samples: {range_quality.sample_count}")
+
+    print(f"Missing values: {basic_quality.missing_count}")
+    print(f"Invalid values: {basic_quality.invalid_count}")
+
+    print(f"Evaluated: {range_quality.evaluated_count}")
+    print(f"Within range: {range_quality.within_range_count}")
+    print(f"Below minimum: {range_quality.below_minimum_count}")
+    print(f"Above maximum: {range_quality.above_maximum_count}")
+    print(f"Skipped: {range_quality.skipped_count}")
+
+    compliance = range_quality.compliance_percent
+    coverage = range_quality.evaluation_coverage_percent
+
+    print("Range compliance: " + (f"{compliance:.2f}%" if compliance is not None else "Unavailable" ) )
+    print("Evaluation coverage: " + (f"{coverage:.2f}%" if coverage is not None else "Unavailable" ) )
+
+    print("\nDetected range violations:")
+
+    for violation in range_quality.violations:
+
+        print(
+            f"Time: {violation.timestamp * 1000:.1f} ms, "
+            f"Value: {violation.value}, "
+            f"Threshold: {violation.violated_threshold}, "
+            f"Direction: {violation.direction}, "
+            f"Deviation: {violation.deviation:.2f} "
+            f"{threshold.unit}"
+        )

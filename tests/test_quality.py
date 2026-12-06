@@ -1,8 +1,11 @@
-# unit test cases for jitter analysis and missing timestamps
+# unit test cases for jitter analysis, missing timestamps, validating signal values, range violations
 
 import pytest
-from autotraceai.measurement.quality import analyze_jitter, detect_missing_samples, analyze_signal_values, classify_signal_value
+from autotraceai.measurement.quality import analyze_jitter, detect_missing_samples, analyze_signal_values, classify_signal_value, validate_signal_range, validate_signal_ranges
 from autotraceai.measurement.signal import Signal
+from autotraceai.measurement.thresholds import SignalThreshold
+
+# unit test cases for tter analysis
 def test_zero_jitter():
     result = analyze_jitter(
         [0.0, 0.01, 0.02, 0.03],
@@ -336,3 +339,284 @@ def test_unsupported_value_type():
     classification, reason = classify_signal_value([1, 2])
     assert classification == "invalid"
     assert reason == "unsupported_value_type"
+
+
+# unit test cases for range violations using thresholds : these twelve test functions will produce 14 test cases
+def test_signal_values_within_range():
+
+    signal = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01, 0.02],
+        values=[50, 60, 70],
+    )
+
+    result = validate_signal_range(signal, SignalThreshold(0, 250))
+
+    assert result.within_range_count == 3
+    assert result.violation_count == 0
+    assert result.compliance_percent == 100.0
+
+
+def test_below_minimum_threshold():
+
+    signal = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01],
+        values=[50, -15],
+    )
+
+    result = validate_signal_range(signal, SignalThreshold(0, 250))
+
+    assert result.below_minimum_count == 1
+
+    violation = result.violations[0]
+
+    assert violation.index == 1
+    assert violation.value == -15
+    assert violation.violated_threshold == 0
+    assert violation.direction == "below_minimum"
+    assert violation.deviation == 15
+
+
+def test_above_maximum_threshold():
+
+    signal = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01],
+        values=[50, 350],
+    )
+
+    result = validate_signal_range(signal, SignalThreshold(0, 250))
+
+    assert result.above_maximum_count == 1
+
+    violation = result.violations[0]
+
+    assert violation.timestamp == pytest.approx(0.01)
+    assert violation.value == 350
+    assert violation.violated_threshold == 250
+    assert violation.direction == "above_maximum"
+    assert violation.deviation == 100
+
+
+def test_exact_threshold_boundaries():
+
+    signal = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01],
+        values=[0, 250],
+    )
+
+    result = validate_signal_range(signal, SignalThreshold(0, 250))
+
+    assert result.within_range_count == 2
+    assert result.violation_count == 0
+
+
+def test_minimum_only_validation():
+
+    signal = Signal(
+        name="relative_distance",
+        timestamps=[0.0, 0.01, 0.02],
+        values=[-5, 20, 500],
+    )
+
+    result = validate_signal_range(signal, SignalThreshold(min_value=0))
+
+    assert result.below_minimum_count == 1
+    assert result.above_maximum_count == 0
+    assert result.within_range_count == 2
+
+
+def test_maximum_only_validation():
+
+    signal = Signal(
+        name="brake_pedal_position",
+        timestamps=[0.0, 0.01, 0.02],
+        values=[20, 100, 150],
+    )
+
+    result = validate_signal_range(signal, SignalThreshold(max_value=100))
+
+    assert result.above_maximum_count == 1
+    assert result.within_range_count == 2
+
+
+def test_missing_and_invalid_values_skipped():
+
+    signal = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01, 0.02, 0.03, 0.04],
+        values=[
+            50, None, float("nan"),
+            float("inf"), 350,
+        ],
+    )
+
+    result = validate_signal_range(signal, SignalThreshold(0, 250))
+
+    assert result.sample_count == 5
+    assert result.skipped_count == 3
+    assert result.evaluated_count == 2
+    assert result.within_range_count == 1
+    assert result.violation_count == 1
+
+    assert result.compliance_percent == 50.0
+    assert result.evaluation_coverage_percent == 40.0
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        ["OFF", "ON"],
+        [False, True],
+        [50, "ERROR"],
+    ],
+)
+def test_non_numeric_range_validation_rejected(values):
+
+    signal = Signal(
+        name="invalid_signal",
+        timestamps=[0.0, 0.01],
+        values=values,
+    )
+
+    with pytest.raises(ValueError, match="numeric values"):
+        validate_signal_range(signal, SignalThreshold(0, 250))
+
+def test_empty_signal_range_quality():
+
+    signal = Signal(
+        name="vehicle_speed",
+        timestamps=[],
+        values=[],
+    )
+
+    result = validate_signal_range(signal, SignalThreshold(0, 250))
+
+    assert result.sample_count == 0
+    assert result.violations == []
+    assert result.compliance_percent is None
+    assert result.evaluation_coverage_percent is None
+
+
+def test_all_values_missing():
+
+    signal = Signal(
+        name="ttc",
+        timestamps=[0.0, 0.01],
+        values=[None, None],
+    )
+
+    result = validate_signal_range(signal, SignalThreshold(0, 20))
+
+    assert result.skipped_count == 2
+    assert result.evaluated_count == 0
+    assert result.compliance_percent is None
+    assert result.evaluation_coverage_percent == 0.0
+
+
+def test_range_validation_preserves_original():
+
+    signal = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01, 0.02],
+        values=[50, -15, 350],
+    )
+
+    validate_signal_range(signal, SignalThreshold(0, 250))
+
+    assert signal.timestamps == [0.0, 0.01, 0.02]
+    assert signal.values == [50, -15, 350]
+
+
+def test_mixed_range_violations():
+
+    signal = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01, 0.02, 0.03],
+        values=[-10, 50, 300, 100],
+    )
+
+    result = validate_signal_range(signal, SignalThreshold(0, 250))
+
+    assert result.below_minimum_count == 1
+    assert result.above_maximum_count == 1
+    assert result.violation_count == 2
+    assert result.within_range_count == 2
+    assert result.compliance_percent == 50.0
+
+    assert [issue.index for issue in result.violations] == [0, 2]
+
+
+
+# Test cases for multi-signal range validation, which produces another 4 integration test cases
+
+def test_validate_multiple_signal_ranges():
+
+    speed = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01],
+        values=[50, 350],
+    )
+
+    ttc = Signal(
+        name="ttc",
+        timestamps=[0.0, 0.01],
+        values=[3.0, -1.0],
+    )
+
+    results = validate_signal_ranges([speed, ttc], {"vehicle_speed": SignalThreshold(0, 250), "ttc": SignalThreshold(0, 20)})
+
+    assert len(results) == 2
+    assert (results["vehicle_speed"].above_maximum_count == 1)
+    assert (results["ttc"].below_minimum_count == 1)
+
+def test_unconfigured_signal_skipped():
+
+    speed = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0, 0.01],
+        values=[50, 48],
+    )
+
+    aeb = Signal(
+        name="aeb_state",
+        timestamps=[0.0, 0.01],
+        values=["OFF", "ON"],
+    )
+
+    results = validate_signal_ranges([speed, aeb], { "vehicle_speed": SignalThreshold(0, 250)})
+
+    assert list(results.keys()) == ["vehicle_speed"]
+    assert "aeb_state" not in results
+
+
+def test_unknown_threshold_signal_rejected():
+
+    speed = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0],
+        values=[50],
+    )
+
+    with pytest.raises(KeyError, match="unknown signals"):
+        validate_signal_ranges([speed], {"unknown_signal": SignalThreshold(0, 250)})
+
+
+def test_duplicate_range_signal_names_rejected():
+
+    first = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0],
+        values=[50],
+    )
+
+    second = Signal(
+        name="vehicle_speed",
+        timestamps=[0.0],
+        values=[60],
+    )
+
+    with pytest.raises(ValueError, match="Duplicate signal names"):
+        validate_signal_ranges([first, second], { "vehicle_speed": SignalThreshold(0, 250)})
