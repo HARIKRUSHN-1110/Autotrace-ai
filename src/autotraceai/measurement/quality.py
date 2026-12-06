@@ -1,11 +1,14 @@
 # this file contains both jitter analysis and missing sample detection and quantify sampling interval deviations 
 # Answers what timing quality problems exist, and how significant are they?
+# signal quality tests for valid or unvalid or missing values : 17 unit tests
 import math
 from dataclasses import dataclass
 from statistics import mean
 from typing import List, Sequence
 from .sampling import analyze_sampling
 from numbers import Real
+from .signal import Signal, SignalValue
+from .validation import validate_timestamps
 
 # Jitter Analysis
 @dataclass
@@ -208,4 +211,147 @@ def detect_missing_samples(
         estimated_missing_samples=total_missing,
         unexplained_gap_count=unexplained_gap_count,
         estimated_completeness_percent=completeness,
+    )
+
+
+# Missing and invalid value detection and function will classify individual signal values into three categories: Valid, Missing, Invalid.
+# will also calculate the following metrics:
+#   - Total sample count
+#   - Valid, missing and invalid value counts
+#   - Measurement value completeness
+#   - Usable value percentage
+#   - Index and timestamp of every detected issue
+
+
+# following dataclass SignalValueIssue is for multiple individual signal value isses within the same signal like within the vehicle_speed:
+
+# SignalValueIssue — Issue 1:               SignalValueIssue — Issue 2:
+#   Index: 2                                 Index: 5
+#   Timestamp: 20 ms                         Timestamp: 50 ms
+#   Value: NaN                               Value: Infinity
+#   Classification: Missing                  Classification: Invalid
+                                                                                                                                                      
+@dataclass
+class SignalValueIssue:
+    index: int
+    timestamp: float
+    value: SignalValue
+    classification: str
+    reason: str
+
+# Overall signal quality summary
+#       Signal: vehicle_speed
+#       Total samples: 10
+#       Missing values: 1
+#       Invalid values: 1
+
+# Note: will later allow AI agent to generate evidence linked investigation reports
+@dataclass
+class SignalValueQuality:
+    signal_name: str
+    sample_count: int
+    valid_count: int
+    missing_count: int
+    invalid_count: int
+    issues: List[SignalValueIssue]
+
+    @property
+    def completeness_percent(self) -> float | None:
+
+        if self.sample_count == 0:
+            return None
+
+        return ((self.sample_count - self.missing_count) / self.sample_count) * 100
+
+    @property
+    def usable_percent(self) -> float | None:
+
+        if self.sample_count == 0:
+            return None
+
+        return (self.valid_count / self.sample_count) * 100
+    
+
+# Final outout of following class will be : classification = missing
+#                                           reason = nan_value
+def classify_signal_value(value: SignalValue) -> tuple[str, str]:
+
+    # Case 1: missing Python value
+    if value is None:
+        return "missing", "none_value"
+
+    # Case 2: boolean measurement
+    if isinstance(value, bool):
+        return "valid", "boolean_value"
+
+    # Case 3: numeric measurement
+    if isinstance(value, Real):
+        # because pandas commonly represents empty numerical CSV cells as NaN.
+        if math.isnan(value):
+            return "missing", "nan_value"
+
+        if not math.isfinite(value):
+            return "invalid", "infinite_value"
+
+        return "valid", "finite_numeric_value"
+
+    # Case 4: Categorical measurement
+    if isinstance(value, str):
+        # removes leading and trailing whitespace.
+        if not value.strip():
+            return "missing", "empty_string"
+
+        return "valid", "categorical_value"
+
+    # Case 5: Unsupported data type
+    return "invalid", "unsupported_value_type"
+
+
+
+# Implementing overall quality analysis function
+
+def analyze_signal_values(signal: Signal) -> SignalValueQuality:
+
+    validate_timestamps(signal.timestamps)
+
+    if len(signal.timestamps) != len(signal.values):
+        raise ValueError("Signal timestamps and values must have equal length.")
+
+    valid_count = 0
+    missing_count = 0
+    invalid_count = 0
+
+    issues: List[SignalValueIssue] = []
+
+    for index, (timestamp, value) in enumerate(zip(signal.timestamps, signal.values)):
+
+        classification, reason = (classify_signal_value(value))
+
+        if classification == "valid":
+            valid_count += 1
+            continue
+
+        elif classification == "missing":
+            missing_count += 1
+
+        else:
+            invalid_count += 1
+
+        issue = SignalValueIssue(
+            index=index,
+            timestamp=timestamp,
+            value=value,
+            classification=classification,
+            reason=reason,
+        )
+        # appends to the "issues" dictionary
+        issues.append(issue)
+
+    return SignalValueQuality(
+        signal_name=signal.name,
+        sample_count=len(signal.values),
+        valid_count=valid_count,
+        missing_count=missing_count,
+        invalid_count=invalid_count,
+        issues=issues,
     )

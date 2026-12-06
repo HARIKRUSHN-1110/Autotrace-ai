@@ -1,6 +1,6 @@
 from autotraceai.measurement.dataset import MeasurementDataset
 from autotraceai.measurement.sampling import analyze_sampling
-from autotraceai.measurement.quality import analyze_jitter, detect_missing_samples
+from autotraceai.measurement.quality import analyze_jitter, detect_missing_samples, analyze_signal_values
 from autotraceai.measurement.signal import Signal
 from autotraceai.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal, synchronize_signals
 
@@ -518,3 +518,35 @@ for index, timestamp in enumerate(synchronized_dataset.timestamps):
 
     print(row)
 
+
+# Signal Value Quality Analysis for invalid values
+speed_with_invalid_values = Signal(
+    name="vehicle_speed",
+    timestamps=[ 0.00, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09],
+    values=[ 50.2, 50.3, float("nan"), 50.5, 50.4, float("inf"), 50.2, None, 50.1, 50.0]
+    )
+
+quality = analyze_signal_values(speed_with_invalid_values)
+
+print("\n--- Signal Value Quality Analysis ---")
+
+print(f"Signal: {quality.signal_name}")
+print(f"Total samples: {quality.sample_count}")
+print(f"Valid values: {quality.valid_count}")
+print(f"Missing values: {quality.missing_count}")
+print(f"Invalid values: {quality.invalid_count}")
+
+print( f"Value completeness: " f"{quality.completeness_percent:.2f}%")
+print( f"Usable values: " f"{quality.usable_percent:.2f}%")
+
+print("\n--- Detected Value Issues ---")
+
+for issue in quality.issues:
+
+    print(
+        f"Index: {issue.index}, "
+        f"Time: {issue.timestamp * 1000:.1f} ms, "
+        f"Value: {issue.value}, "
+        f"Classification: {issue.classification}, "
+        f"Reason: {issue.reason}"
+    )
