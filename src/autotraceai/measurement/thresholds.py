@@ -35,11 +35,8 @@ class SignalThreshold:
 
 # initial engineering limits are stored centrally
 AEB_SIGNAL_THRESHOLDS = {
-    "vehicle_speed": SignalThreshold(
-        min_value=0,
-        max_value=250,
-        unit="km/h",
-    ),
+
+    "vehicle_speed": SignalThreshold( min_value=0, max_value=250, unit="km/h", ),
 
     "relative_distance": SignalThreshold(min_value=0, max_value=250, unit="m"),
 
@@ -48,4 +45,50 @@ AEB_SIGNAL_THRESHOLDS = {
     "brake_pedal_position": SignalThreshold(min_value=0, max_value=100, unit="%"),
 
     "longitudinal_acceleration": SignalThreshold(min_value=-15, max_value=10, unit="m/s²"),
+}
+
+
+# Rate of change validation
+
+# max_interval: follows the same engineering principle as earlier gap-aware interpolation. like e.g. We could mathematically calculate the average acceleration between 10 ms and 15 seconds. but it will not tell us whether there was a sudden acceleration or braking during that gap. So, If the source interval exceeds x max-interval ms, we skip rate-of-change evaluation for that interval.
+@dataclass(frozen=True)
+class RateOfChangeThreshold:
+    min_rate: float | None = None
+    max_rate: float | None = None
+    unit: str = ""
+    value_scale: float = 1.0  # conversion factor for source values e.g. from km/h to m/s
+    max_interval: float | None = None
+
+    def __post_init__(self):
+
+        # Reuse existing threshold validation
+        SignalThreshold(min_value=self.min_rate, max_value=self.max_rate, unit=self.unit)
+
+        for value, name in [
+            (self.value_scale, "Value scale"),
+            (self.max_interval, "Maximum interval"),
+        ]:
+
+            if value is None and name == "Maximum interval":
+                continue
+
+            if (
+                not isinstance(value, Real)
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+                or value <= 0
+                ):
+
+                raise ValueError( f"{name} must be finite and positive.")
+
+
+AEB_RATE_THRESHOLDS = {
+
+    "vehicle_speed": RateOfChangeThreshold(min_rate=-15.0, max_rate=10.0, unit="m/s²", value_scale=1 / 3.6, max_interval=0.03),
+
+    "relative_distance": RateOfChangeThreshold(min_rate=-100.0, max_rate=100.0, unit="m/s", max_interval=0.03),
+
+    "brake_pedal_position": RateOfChangeThreshold(min_rate=-1000.0, max_rate=1000.0, unit="percentage points/s", max_interval=0.03),
+
+    "longitudinal_acceleration": RateOfChangeThreshold(min_rate=-100.0, max_rate=100.0, unit="m/s³", max_interval=0.03)
 }

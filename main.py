@@ -1,10 +1,12 @@
+# Practical demonstration of all validations
+
 from autotraceai.measurement.dataset import MeasurementDataset
 from autotraceai.measurement.sampling import analyze_sampling
 from autotraceai.measurement.quality import analyze_jitter, detect_missing_samples, analyze_signal_values
 from autotraceai.measurement.signal import Signal
 from autotraceai.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal, synchronize_signals
-from autotraceai.measurement.quality import analyze_signal_values,validate_signal_ranges
-from autotraceai.measurement.thresholds import AEB_SIGNAL_THRESHOLDS
+from autotraceai.measurement.quality import analyze_signal_values,validate_signal_ranges, validate_rate_of_change
+from autotraceai.measurement.thresholds import AEB_SIGNAL_THRESHOLDS, AEB_RATE_THRESHOLDS
 
 dataset = MeasurementDataset.from_csv("data/sample/aeb_measurement.csv")
 
@@ -617,3 +619,62 @@ for signal in signals:
             f"Deviation: {violation.deviation:.2f} "
             f"{threshold.unit}"
         )
+
+
+# demonstration of rate of change validation
+
+speed_with_spike = Signal(
+    name="vehicle_speed",
+    timestamps=[0.00, 0.01, 0.02, 0.03, 0.04, 0.05, 0.10, 0.11],
+    values=[50.0, 50.2, 150.0, 50.4, 50.5, None, 50.6, 50.8],
+)
+
+rate_quality = validate_rate_of_change(
+    signal=speed_with_spike,
+    threshold=AEB_RATE_THRESHOLDS["vehicle_speed"],
+    value_threshold=AEB_SIGNAL_THRESHOLDS["vehicle_speed"],
+)
+
+print("\n--- Rate-of-Change Validation ---")
+
+print(f"Signal: {rate_quality.signal_name}")
+print(f"Total samples: {rate_quality.sample_count}")
+print(f"Total intervals: {rate_quality.interval_count}")
+print(f"Evaluated intervals: {rate_quality.evaluated_count}")
+print(f"Within limits: {rate_quality.within_limit_count}")
+print(f"Violations: {rate_quality.violation_count}")
+print(f"Skipped intervals: {rate_quality.skipped_count}")
+
+compliance = rate_quality.compliance_percent
+coverage = rate_quality.evaluation_coverage_percent
+
+if compliance is not None:
+    print(f"Rate compliance: {compliance:.2f}%")
+
+if coverage is not None:
+    print(f"Evaluation coverage: {coverage:.2f}%")
+
+print("\n--- Detected Rate Violations ---")
+
+for violation in rate_quality.violations:
+
+    print(
+        f"Interval: "
+        f"{violation.start_timestamp * 1000:.1f} - "
+        f"{violation.end_timestamp * 1000:.1f} ms, "
+        f"Rate: {violation.rate:.2f} "
+        f"{rate_quality.threshold.unit}, "
+        f"Direction: {violation.direction}, "
+        f"Deviation: {violation.deviation:.2f}"
+    )
+
+print("\n--- Skipped Intervals ---")
+
+for skipped in rate_quality.skipped_intervals:
+
+    print(
+        f"Interval: "
+        f"{skipped.start_timestamp * 1000:.1f} - "
+        f"{skipped.end_timestamp * 1000:.1f} ms, "
+        f"Reason: {skipped.reason}"
+    )

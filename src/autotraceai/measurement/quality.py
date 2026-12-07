@@ -10,7 +10,7 @@ from numbers import Real
 from .signal import Signal, SignalValue
 from .validation import validate_timestamps
 from typing import Mapping
-from .thresholds import SignalThreshold
+from .thresholds import SignalThreshold, RateOfChangeThreshold
 
 # Jitter Analysis
 @dataclass
@@ -522,5 +522,319 @@ def validate_signal_ranges(
         result = validate_signal_range(signal, threshold)
 
         results[signal.name] = result
+
+    return results
+
+
+# Rate of change quality checking
+
+# storing two indices and two timestamps because in range validation, each violation belongs to an individual measurement. And in rate of change validation, each violation belongs to a transition between two measurements. So, it can not be cannot immediately determined which of the two measurements caused the abnormal transition. that is why preserving both are necessary.
+@dataclass
+class RateOfChangeViolation:
+    start_index: int
+    end_index: int
+
+    start_timestamp: float
+    end_timestamp: float
+
+    previous_value: float
+    current_value: float
+
+    interval: float
+    rate: float
+
+    violated_threshold: float
+    direction: str
+    deviation: float
+
+
+@dataclass
+class SkippedRateInterval:
+    start_index: int
+    end_index: int
+
+    start_timestamp: float
+    end_timestamp: float
+
+    reason: str
+
+
+@dataclass
+class RateOfChangeQuality:
+    signal_name: str
+    threshold: RateOfChangeThreshold
+
+    sample_count: int
+    evaluated_count: int
+    within_limit_count: int
+
+    # For N measurements, can calculate at most N-1 rates.
+    rates: List[float | None] # stores one entry per consecutive interval rather than one entry per sample.
+
+    violations: List[RateOfChangeViolation]
+    skipped_intervals: List[SkippedRateInterval]
+
+    @property
+    def interval_count(self) -> int:
+
+        return max(0, self.sample_count - 1)
+
+    @property
+    def violation_count(self) -> int:
+
+        return len(self.violations)
+
+    @property
+    def skipped_count(self) -> int:
+
+        return len(self.skipped_intervals)
+
+    @property
+    def compliance_percent(self) -> float | None:
+
+        if self.evaluated_count == 0:
+            return None
+
+        return (self.within_limit_count / self.evaluated_count) * 100
+
+    @property
+    def evaluation_coverage_percent(self) -> float | None:
+
+        if self.interval_count == 0:
+            return None
+
+        return (self.evaluated_count / self.interval_count) * 100
+
+# Note: It does not automatically interpolate missing values, and also does not silently connect the measurements on either side of a missing value.
+# e.g. if value is invalid or missing then rate of change would be skipped
+def validate_rate_of_change(
+    signal: Signal,
+    threshold: RateOfChangeThreshold,
+    value_threshold: SignalThreshold | None = None,
+) -> RateOfChangeQuality:
+
+    validate_timestamps(signal.timestamps)
+
+    if len(signal.timestamps) != len(signal.values):
+        raise ValueError("Signal timestamps and values must have equal length.")
+
+    # Step 1: Evaluate basic value quality
+    quality_flags = [
+        classify_signal_value(value)[0]
+        for value in signal.values
+    ]
+
+    # Reject valid but non-numeric measurements
+    for value, classification in zip(signal.values, quality_flags):
+
+        if classification == "valid" and (
+            not isinstance(value, Real)
+            or isinstance(value, bool)
+        ):
+            raise ValueError(f"Signal '{signal.name}' must contain " "numeric values for rate validation.")
+
+    # Step 2: Identify existing range violations
+    out_of_range_indices = set()
+
+    if value_threshold is not None:
+
+        range_result = validate_signal_range(signal, value_threshold)
+
+        out_of_range_indices = {violation.index for violation in range_result.violations}
+
+    evaluated_count = 0
+    within_limit_count = 0
+
+    rates: List[float | None] = []
+
+    violations: List[RateOfChangeViolation] = []
+
+    skipped_intervals: List[SkippedRateInterval] = []
+
+    # Step 3: Process consecutive measurements
+    for index in range(1, len(signal.values)):
+
+        previous_index = index - 1
+
+        t0 = signal.timestamps[previous_index]
+        t1 = signal.timestamps[index]
+
+        x0 = signal.values[previous_index]
+        x1 = signal.values[index]
+
+        # by using the actual timestamps ensure that the derivative calculation respects non-uniform sampling and sampling jitter because do not assume that every measurement was recorded at exactly 100 Hz or predefined rates in rate of change validation.
+        interval = t1 - t0
+
+        skip_reason = None
+
+        # Check missing or invalid values
+        if (
+            quality_flags[previous_index] != "valid"
+            or quality_flags[index] != "valid"
+        ):
+            skip_reason = "missing_or_invalid_value"
+
+        # Check original measurement range
+        elif (
+            previous_index in out_of_range_indices
+            or index in out_of_range_indices
+        ):
+            skip_reason = "out_of_range_value"
+
+        # Check excessive time interval
+        elif (
+            threshold.max_interval is not None
+            and interval > threshold.max_interval
+            and not math.isclose(
+                interval,
+                threshold.max_interval,
+                rel_tol=1e-9,
+                abs_tol=0.0,
+            )
+        ):
+            skip_reason = "excessive_interval"
+
+        if skip_reason is not None:
+
+            rates.append(None)
+
+            skipped_intervals.append(
+                SkippedRateInterval(
+                    start_index=previous_index,
+                    end_index=index,
+                    start_timestamp=t0,
+                    end_timestamp=t1,
+                    reason=skip_reason,
+                )
+            )
+
+            continue
+
+        # Step 4: Calculate rate of change
+        rate = ((x1 - x0) * threshold.value_scale) / interval
+
+        if not math.isfinite(rate):
+            rates.append(None)
+
+            skipped_intervals.append(
+                SkippedRateInterval(
+                    start_index=previous_index,
+                    end_index=index,
+                    start_timestamp=t0,
+                    end_timestamp=t1,
+                    reason="non_finite_rate",
+                )
+            )
+
+            continue
+
+        rates.append(rate)
+
+        evaluated_count += 1
+
+        violated_threshold = None
+        direction = None
+
+        # Step 5: Check minimum rate
+        if (
+            threshold.min_rate is not None
+            and rate < threshold.min_rate
+            and not math.isclose(
+                rate,
+                threshold.min_rate,
+                rel_tol=1e-9,
+                abs_tol=1e-9,
+            )
+        ):
+            violated_threshold = threshold.min_rate
+            direction = "below_minimum"
+
+        # Step 6: Check maximum rate
+        elif (
+            threshold.max_rate is not None
+            and rate > threshold.max_rate
+            and not math.isclose(
+                rate,
+                threshold.max_rate,
+                rel_tol=1e-9,
+                abs_tol=1e-9,
+            )
+        ):
+            violated_threshold = threshold.max_rate
+            direction = "above_maximum"
+
+        # Step 7: Store validation result
+        if violated_threshold is None:
+
+            within_limit_count += 1
+
+        else:
+
+            violations.append(
+                RateOfChangeViolation(
+                    start_index=previous_index,
+                    end_index=index,
+                    start_timestamp=t0,
+                    end_timestamp=t1,
+                    previous_value=x0,
+                    current_value=x1,
+                    interval=interval,
+                    rate=rate,
+                    violated_threshold=violated_threshold,
+                    direction=direction,
+                    deviation=abs(
+                        rate - violated_threshold
+                    ),
+                )
+            )
+
+    return RateOfChangeQuality(
+        signal_name=signal.name,
+        threshold=threshold,
+        sample_count=len(signal.values),
+        evaluated_count=evaluated_count,
+        within_limit_count=within_limit_count,
+        rates=rates,
+        violations=violations,
+        skipped_intervals=skipped_intervals,
+    )
+
+
+def validate_signal_rates(
+    signals: Sequence[Signal],
+    thresholds: Mapping[str, RateOfChangeThreshold],
+    value_thresholds: Mapping[str, SignalThreshold] | None = None,
+) -> dict[str, RateOfChangeQuality]:
+
+    names = [signal.name for signal in signals]
+
+    if len(names) != len(set(names)):
+        raise ValueError("Duplicate signal names are not allowed.")
+    unknown_signals = set(thresholds) - set(names)
+
+    if unknown_signals:
+        raise KeyError(
+            f"Thresholds configured for unknown signals: "
+            f"{sorted(unknown_signals)}"
+        )
+
+    results: dict[str, RateOfChangeQuality] = {}
+
+    for signal in signals:
+
+        if signal.name not in thresholds:
+            continue
+
+        value_threshold = (
+            value_thresholds.get(signal.name)
+            if value_thresholds is not None
+            else None
+        )
+
+        results[signal.name] = validate_rate_of_change(
+            signal=signal,
+            threshold=thresholds[signal.name],
+            value_threshold=value_threshold,
+        )
 
     return results
