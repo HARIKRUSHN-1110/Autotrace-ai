@@ -5,8 +5,8 @@ from autotraceai.measurement.sampling import analyze_sampling
 from autotraceai.measurement.quality import analyze_jitter, detect_missing_samples, analyze_signal_values
 from autotraceai.measurement.signal import Signal
 from autotraceai.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal, synchronize_signals
-from autotraceai.measurement.quality import analyze_signal_values,validate_signal_ranges, validate_rate_of_change
-from autotraceai.measurement.thresholds import AEB_SIGNAL_THRESHOLDS, AEB_RATE_THRESHOLDS
+from autotraceai.measurement.quality import analyze_signal_values,validate_signal_ranges, validate_rate_of_change, detect_noise_and_spikes
+from autotraceai.measurement.thresholds import AEB_SIGNAL_THRESHOLDS, AEB_RATE_THRESHOLDS, AEB_NOISE_THRESHOLDS
 
 dataset = MeasurementDataset.from_csv("data/sample/aeb_measurement.csv")
 
@@ -677,4 +677,39 @@ for skipped in rate_quality.skipped_intervals:
         f"{skipped.start_timestamp * 1000:.1f} - "
         f"{skipped.end_timestamp * 1000:.1f} ms, "
         f"Reason: {skipped.reason}"
+    )
+
+# demonstration of noise spike
+
+
+noisy_speed = Signal(
+    name="vehicle_speed",
+    timestamps=[0.00, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09],
+    values=[50.0, 50.1, 50.2, 65.0, 50.4, 50.5, 52.0, 50.7, 50.8, 50.9, ])
+
+noise_quality = detect_noise_and_spikes(
+    signal=noisy_speed,
+    threshold=AEB_NOISE_THRESHOLDS["vehicle_speed"],
+    value_threshold=AEB_SIGNAL_THRESHOLDS["vehicle_speed"],
+)
+
+print("\n--- Noise and Spike Detection ---")
+
+print(f"Signal: {noise_quality.signal_name}")
+print(f"Total samples: {noise_quality.sample_count}")
+print(f"Evaluated samples: {noise_quality.evaluated_count}")
+print(f"Skipped samples: {noise_quality.skipped_count}")
+print(f"Noise candidates: {noise_quality.noise_count}")
+print(f"Spike candidates: {noise_quality.spike_count}")
+
+print("\n--- Detected Issues ---")
+
+for issue in noise_quality.issues:
+
+    print(
+        f"Time: {issue.timestamp * 1000:.1f} ms, "
+        f"Measured: {issue.measured_value:.2f}, "
+        f"Expected: {issue.expected_value:.2f}, "
+        f"Deviation: {issue.deviation:.2f}, "
+        f"Classification: {issue.classification}"
     )

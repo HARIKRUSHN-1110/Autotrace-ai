@@ -10,7 +10,7 @@ from numbers import Real
 from .signal import Signal, SignalValue
 from .validation import validate_timestamps
 from typing import Mapping
-from .thresholds import SignalThreshold, RateOfChangeThreshold
+from .thresholds import SignalThreshold, RateOfChangeThreshold, NoiseThreshold
 
 # Jitter Analysis
 @dataclass
@@ -838,3 +838,174 @@ def validate_signal_rates(
         )
 
     return results
+
+# Noise threshold
+
+# result will contain the location, measured value, expected value and deviation of every suspicious measurement
+@dataclass
+class NoiseIssue:
+    index: int
+    timestamp: float
+    measured_value: float
+    expected_value: float
+    deviation: float
+    classification: str
+
+
+@dataclass
+class SignalNoiseQuality:
+    signal_name: str
+    threshold: NoiseThreshold
+    sample_count: int
+    evaluated_count: int
+    skipped_count: int
+    issues: List[NoiseIssue]
+
+    @property
+    def noise_count(self) -> int:
+
+        return sum(issue.classification == "noise_candidate" for issue in self.issues)
+
+    @property
+    def spike_count(self) -> int:
+
+        return sum(issue.classification == "spike_candidate" for issue in self.issues)
+
+    @property
+    def abnormal_percent(self) -> float | None:
+
+        if self.evaluated_count == 0:
+            return None
+
+        return (len(self.issues) / self.evaluated_count) * 100
+    
+
+def detect_noise_and_spikes(
+    signal: Signal,
+    threshold: NoiseThreshold,
+    value_threshold: SignalThreshold | None = None,
+) -> SignalNoiseQuality:
+
+    validate_timestamps(signal.timestamps)
+
+    if len(signal.timestamps) != len(signal.values):
+        raise ValueError("Signal timestamps and values must have equal length.")
+
+    # Step 1: Evaluate basic measurement quality
+    quality_flags = [
+        classify_signal_value(value)[0]
+        for value in signal.values
+    ]
+
+    for value, classification in zip(signal.values, quality_flags):
+
+        if classification == "valid" and (
+            not isinstance(value, Real)
+            or isinstance(value, bool)
+        ):
+            raise ValueError("Noise detection requires numeric values.")
+
+    # Step 2: Identify existing range violations
+    out_of_range_indices = set()
+
+    if value_threshold is not None:
+
+        range_result = validate_signal_range(signal, value_threshold)
+
+        out_of_range_indices = {violation.index for violation in range_result.violations}
+
+    issues: List[NoiseIssue] = []
+
+    evaluated_count = 0
+    skipped_count = 0
+
+    # Step 3: Examine three consecutive measurements
+    for index in range(1, len(signal.values) - 1):
+        # Unlike rate of change validation, which requires two measurements, our noise detection algorithm requires three
+        indices = [index - 1, index, index + 1]
+
+        if any(
+            quality_flags[i] != "valid"
+            or i in out_of_range_indices
+            for i in indices
+        ):
+            skipped_count += 1
+            continue
+
+        t0 = signal.timestamps[index - 1]
+        t1 = signal.timestamps[index]
+        t2 = signal.timestamps[index + 1]
+
+        x0 = signal.values[index - 1]
+        x1 = signal.values[index]
+        x2 = signal.values[index + 1]
+
+        # Step 4: Protect against excessive sampling gaps
+        intervals = [t1 - t0, t2 - t1]
+
+        if any(
+            interval > threshold.max_interval
+            and not math.isclose(
+                interval,
+                threshold.max_interval,
+                rel_tol=1e-9,
+                abs_tol=0.0,
+            )
+            for interval in intervals
+        ):
+            skipped_count += 1
+            continue
+
+        # Step 5: time-weighted interpolation to estimate expected local value
+        weight = (t1 - t0) / (t2 - t0)
+
+        expected_value = x0 + weight * (x2 - x0)
+
+        deviation = abs(x1 - expected_value)
+
+        if (
+            not math.isfinite(expected_value)
+            or not math.isfinite(deviation)
+        ):
+            skipped_count += 1
+            continue
+
+        evaluated_count += 1
+
+        # Step 6: Detect a local direction reversal
+        direction_reversal = ((x1 > x0 and x1 > x2) or (x1 < x0 and x1 < x2))
+
+        classification = None
+
+        # Step 7: Classify suspicious measurements
+        if (
+            deviation >= threshold.spike_threshold
+            and direction_reversal
+        ):
+            classification = "spike_candidate"
+
+        elif deviation >= threshold.noise_threshold:
+            classification = "noise_candidate"
+
+        # Step 8: Preserve detected evidence
+        if classification is not None:
+
+            issues.append(
+                NoiseIssue(
+                    index=index,
+                    timestamp=t1,
+                    measured_value=x1,
+                    expected_value=expected_value,
+                    deviation=deviation,
+                    classification=classification,
+                )
+            )
+
+    return SignalNoiseQuality(
+        signal_name=signal.name,
+        threshold=threshold,
+        sample_count=len(signal.values),
+        evaluated_count=evaluated_count,
+        skipped_count=skipped_count,
+        issues=issues,
+    )

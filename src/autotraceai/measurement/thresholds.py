@@ -92,3 +92,42 @@ AEB_RATE_THRESHOLDS = {
 
     "longitudinal_acceleration": RateOfChangeThreshold(min_rate=-100.0, max_rate=100.0, unit="m/s³", max_interval=0.03)
 }
+
+
+# noise and spike thresholds
+
+@dataclass(frozen=True)
+class NoiseThreshold:
+    noise_threshold: float
+    spike_threshold: float
+    max_interval: float = 0.03
+    unit: str = ""
+
+    def __post_init__(self):
+
+        for value in [
+            self.noise_threshold,
+            self.spike_threshold,
+            self.max_interval,
+        ]:
+
+            if (
+                not isinstance(value, Real)
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+                or value <= 0
+            ):
+                raise ValueError( "Thresholds must be finite and positive." )
+
+        if self.spike_threshold <= self.noise_threshold:
+            raise ValueError( "Spike threshold must exceed noise threshold." )
+
+
+# initial AEB noise threshold configuration
+
+AEB_NOISE_THRESHOLDS = {
+
+    "vehicle_speed": NoiseThreshold( noise_threshold=0.5, spike_threshold=5.0, max_interval=0.03, unit="km/h", ),
+
+    "relative_distance": NoiseThreshold( noise_threshold=0.2, spike_threshold=2.0, max_interval=0.03, unit="m", ),
+}
