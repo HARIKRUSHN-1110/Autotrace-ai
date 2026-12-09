@@ -218,7 +218,8 @@ def resample_numeric_signal(
     resampled_signal = Signal(
         name=signal.name,
         timestamps=list(target_timestamps),
-        values=resampled_values
+        values=resampled_values,
+        unit=signal.unit
     )
 
     return ResamplingResult(
@@ -308,6 +309,7 @@ def resample_categorical_signal(
         name=signal.name,
         timestamps=list(target_timestamps),
         values=resampled_values,
+        unit=signal.unit
     )
 
     return ResamplingResult(

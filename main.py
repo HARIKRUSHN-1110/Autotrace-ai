@@ -685,7 +685,7 @@ for skipped in rate_quality.skipped_intervals:
 noisy_speed = Signal(
     name="vehicle_speed",
     timestamps=[0.00, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09],
-    values=[50.0, 50.1, 50.2, 65.0, 50.4, 50.5, 52.0, 50.7, 50.8, 50.9, ])
+    values=[50.0, 50.1, 50.2, 65.0, 50.4, 50.5, 52.0, 50.7, 50.8, 50.9])
 
 noise_quality = detect_noise_and_spikes(
     signal=noisy_speed,
@@ -713,3 +713,83 @@ for issue in noise_quality.issues:
         f"Deviation: {issue.deviation:.2f}, "
         f"Classification: {issue.classification}"
     )
+
+# Integrating MF4 loading
+
+mdf_dataset = MeasurementDataset.from_mdf(
+    "data/sample/aeb_measurement.mf4",
+    signal_names=[
+        "vehicle_speed",
+        "relative_distance",
+        "ttc",
+        "aeb_state",
+    ],
+)
+
+print("\n--- MDF/MF4 Measurement Loading ---")
+
+print(f"Signals: {mdf_dataset.signal_names}")
+print(f"Duration: {mdf_dataset.duration:.3f} seconds")
+
+for name in mdf_dataset.signal_names:
+
+    signal = mdf_dataset.get_signal(name)
+
+    print(f"\nSignal: {signal.name}")
+    print(f"Unit: {signal.unit or 'N/A'}")
+    print(f"Samples: {len(signal.values)}")
+    print(f"Values: {signal.values}")
+
+
+# synchronizing these mdf measurements
+
+mdf_synchronized = mdf_dataset.synchronize(
+    target_frequency=100,
+    max_interpolation_gap=0.03,
+    max_hold_duration=0.02,
+)
+
+print("\n--- MF4 Signal Synchronization ---")
+
+print(
+    f"Target frequency: "
+    f"{mdf_synchronized.target_frequency} Hz"
+)
+
+print(
+    f"Sample count: "
+    f"{mdf_synchronized.sample_count}"
+)
+
+print(
+    f"\n{'Time(ms)':<12}"
+    f"{'Speed':<15}"
+    f"{'Distance':<15}"
+    f"{'TTC':<15}"
+    f"{'AEB State':<15}"
+)
+
+for index, timestamp in enumerate(mdf_synchronized.timestamps):
+
+    row = f"{timestamp * 1000:<12.1f}"
+
+    for name in mdf_synchronized.signal_names:
+
+        result = mdf_synchronized.get_result(name)
+        value = result.signal.values[index]
+
+        if value is None:
+            displayed = "Unavailable"
+
+        elif isinstance(value, bool):
+            displayed = str(value)
+
+        elif isinstance(value, (int, float)):
+            displayed = f"{value:.2f}"
+
+        else:
+            displayed = str(value)
+
+        row += f"{displayed:<15}"
+
+    print(row)

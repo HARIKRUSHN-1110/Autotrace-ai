@@ -11,6 +11,7 @@ class Signal:
     name: str
     timestamps: List[float]
     values: List[SignalValue]
+    unit : str = "" # km/h or m/s
 
     def __post_init__(self):
         if len(self.timestamps) != len(self.values):

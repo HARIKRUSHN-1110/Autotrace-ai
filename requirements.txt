@@ -3,3 +3,4 @@ numpy
 pydantic
 python-dotenv
 pytest
+asammdf
