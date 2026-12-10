@@ -68,8 +68,9 @@ def is_usable_numeric_value(
     return True
 
 # there is a slight difference between existing resample_numeric_signal() and in extract_value_at_timestamp() like existing resample_numeric_signal() rejects the entire source signal if it contains missing or invalid values. e.g. AEB activates at 15 ms. If we directly pass the entire signal to our existing resampling function, it raises an error if there is 'None' value at 0 ms.
-# that is why we have to recalcuate useful neighbors
 
+# - existing synchronization resampling: Align multiple signals onto a common timeline for cross-signal analysis and performs full multi-signal synchronization using numeric interpolation and categorical forward filling.
+# - metrics extraction: below Analyzes and detects events from original measurements and performs gap-aware local interpolation only at the required event timestamps.
 #       Function	                    Responsibility
 # -------------------------------------------------------------------------
 #   bisect_left()	              -   Locate neighboring measurements
