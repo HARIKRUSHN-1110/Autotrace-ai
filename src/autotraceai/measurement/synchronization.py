@@ -93,7 +93,7 @@ class ResamplingResult:
 
     # now new properties will produce:
     #           unavailable_mask = [False, False, True, True, False]
-    #           provenance = [ "measured", "estimated", "unavailable", "unavailable", "measured" ]
+    #           provenance = ["measured", "estimated", "unavailable", "unavailable", "measured"]
     # and now analysis will use provenance when distinguishing measured, estimated and unavailable values.
 
     @property
@@ -142,7 +142,7 @@ def resample_numeric_signal(
             or not math.isfinite(max_interpolation_gap)
             or max_interpolation_gap <= 0
         ):
-            raise ValueError("Maximum interpolation gap must be " "finite and positive.")
+            raise ValueError("Maximum interpolation gap must be finite and positive.")
 
 
     source_times = signal.timestamps
@@ -154,9 +154,9 @@ def resample_numeric_signal(
     for target_time in target_timestamps:
 
         if (target_time < source_times[0] or target_time > source_times[-1]):
-            raise ValueError(f"Target timestamp {target_time} is " "outside the source time range.")
+            raise ValueError(f"Target timestamp {target_time} is outside the source time range.")
         
-        # bisect_left(): uses binary search to find the position where a target value belongs inside an already sorted collection.
+        # bisect_left(): inbuilt function that uses binary search to find the position where a target value belongs inside an already sorted collection.
         # E.g. timestamps = [0.00, 0.02, 0.04, 0.06]
         #      index = bisect_left(timestamps, 0.03)
         #      print(index) -> 2

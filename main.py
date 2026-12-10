@@ -7,6 +7,7 @@ from autotraceai.measurement.signal import Signal
 from autotraceai.measurement.synchronization import create_common_timeline, resample_numeric_signal, resample_categorical_signal, synchronize_signals
 from autotraceai.measurement.quality import analyze_signal_values,validate_signal_ranges, validate_rate_of_change, detect_noise_and_spikes
 from autotraceai.measurement.thresholds import AEB_SIGNAL_THRESHOLDS, AEB_RATE_THRESHOLDS, AEB_NOISE_THRESHOLDS
+from autotraceai.analysis.metrics import extract_aeb_metrics
 
 dataset = MeasurementDataset.from_csv("data/sample/aeb_measurement.csv")
 
@@ -679,8 +680,8 @@ for skipped in rate_quality.skipped_intervals:
         f"Reason: {skipped.reason}"
     )
 
-# demonstration of noise spike
 
+# demonstration of noise spike
 
 noisy_speed = Signal(
     name="vehicle_speed",
@@ -793,3 +794,100 @@ for index, timestamp in enumerate(mdf_synchronized.timestamps):
         row += f"{displayed:<15}"
 
     print(row)
+
+
+
+# demonstration of AEB metrics analysis
+
+engineering_dataset = MeasurementDataset.from_mdf(
+    "data/sample/aeb_measurement.mf4",
+    signal_names=["vehicle_speed", "ttc", "aeb_state"],
+)
+
+engineering_results = extract_aeb_metrics(
+    dataset=engineering_dataset,
+    max_state_gap=0.1,
+    max_interpolation_gap=0.03,
+)
+
+print("\n--- AEB Engineering Metrics ---")
+
+print(f"Detected AEB events: {len(engineering_results)}")
+
+for index, result in enumerate(engineering_results, start=1):
+
+    print(f"\nAEB Event {index}")
+
+    print(f"Complete event: {result.event.is_complete}")
+
+    print(f"Activation timestamp:" f"{result.event.activation_timestamp}")
+
+    print(f"Deactivation timestamp:" f"{result.event.deactivation_timestamp}")
+
+    metrics = {
+        "Active duration": result.active_duration,
+        "TTC at activation": result.ttc_at_activation,
+        "Minimum observed TTC": result.minimum_ttc,
+        "Speed at activation": result.speed_at_activation,
+        "Speed at deactivation": result.speed_at_deactivation,
+        "Speed reduction": result.speed_reduction,
+        "Average acceleration": result.average_acceleration,
+    }
+
+    for name, metric in metrics.items():
+
+        if metric.value is None:
+
+            displayed_value = "Unavailable"
+
+        else:
+
+            displayed_value = (f"{metric.value:.3f} {metric.unit}")
+
+        print(f"{name}: {displayed_value} " f"[{metric.provenance}]")
+
+    print(f"Minimum TTC timestamp: " f"{result.minimum_ttc_timestamp}")
+
+    print(f"Usable TTC samples: " f"{result.usable_ttc_sample_count}/" f"{result.ttc_sample_count}")
+
+
+# complete AEB event only for testing of metrics analysis
+
+timestamps = [ 0.0, 0.1, 0.2, 0.3, 0.4, 0.5 ]
+
+complete_dataset = MeasurementDataset(
+    timestamps=timestamps,
+    signals={
+        "vehicle_speed": Signal(
+            name="vehicle_speed",
+            timestamps=timestamps,
+            values=[50, 50, 49, 48, 47, 46],
+            unit="km/h",
+        ),
+
+        "ttc": Signal(
+            name="ttc",
+            timestamps=timestamps,
+            values=[3.0, 2.0, 1.5, 0.8, 1.0, 1.2],
+            unit="s",
+        ),
+
+        "aeb_state": Signal(
+            name="aeb_state",
+            timestamps=timestamps,
+            values=[
+                "OFF", "ON", "ON",
+                "ON", "OFF", "OFF",
+            ],
+        ),
+    },
+)
+
+complete_result = extract_aeb_metrics(complete_dataset )[0]
+
+from dataclasses import asdict
+from pprint import pprint
+
+print("\n--- Complete AEB Engineering Evidence ---")
+
+pprint(asdict(complete_result))
