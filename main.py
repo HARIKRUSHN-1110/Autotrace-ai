@@ -8,6 +8,10 @@ from autotraceai.measurement.synchronization import create_common_timeline, resa
 from autotraceai.measurement.quality import analyze_signal_values,validate_signal_ranges, validate_rate_of_change, detect_noise_and_spikes
 from autotraceai.measurement.thresholds import AEB_SIGNAL_THRESHOLDS, AEB_RATE_THRESHOLDS, AEB_NOISE_THRESHOLDS
 from autotraceai.analysis.metrics import extract_aeb_metrics
+from autotraceai.analysis.test_result import TestResult, TestVerdict
+from autotraceai.analysis.regression import compare_releases
+from autotraceai.analysis.metrics import extract_aeb_metrics
+
 
 dataset = MeasurementDataset.from_csv("data/sample/aeb_measurement.csv")
 
@@ -891,3 +895,108 @@ from pprint import pprint
 print("\n--- Complete AEB Engineering Evidence ---")
 
 pprint(asdict(complete_result))
+
+
+# practical demonstration of software regression testing
+
+baseline_dataset = MeasurementDataset.from_csv("data/sample/aeb_baseline.csv")
+
+candidate_dataset = MeasurementDataset.from_csv("data/sample/aeb_candidate.csv")
+
+# Extract engineering metrics using existing algorithms
+baseline_metrics = extract_aeb_metrics(baseline_dataset)
+
+candidate_metrics = extract_aeb_metrics(candidate_dataset)
+
+# Store externally supplied verdicts
+baseline_test = TestResult(
+    test_id="AEB_001",
+    scenario_id="stationary_obstacle",
+    software_version="v1.0",
+    configuration_id="config_A",
+    verdict=TestVerdict.PASS,
+    metrics=baseline_metrics,
+)
+
+candidate_test = TestResult(
+    test_id="AEB_001",
+    scenario_id="stationary_obstacle",
+    software_version="v2.0",
+    configuration_id="config_A",
+    verdict=TestVerdict.FAIL,
+    metrics=candidate_metrics,
+)
+
+# Compare software releases
+release_report = compare_releases(
+    baseline_version="v1.0",
+    candidate_version="v2.0",
+    baseline_results=[baseline_test],
+    candidate_results=[candidate_test],
+)
+
+print("\n--- Software Release Comparison ---")
+
+print( f"Baseline: {release_report.baseline_version}" )
+
+print( f"Candidate: {release_report.candidate_version}" )
+print( f"Compared tests: {len(release_report.comparisons)}" )
+print( f"Regressions: {release_report.regression_count}" )
+
+print( f"Improvements: {release_report.improvement_count}" )
+
+for comparison in release_report.comparisons:
+
+    print(f"\nTest ID: {comparison.test_id}")
+
+    print( f"Verdict: {comparison.baseline_verdict} " f"-> {comparison.candidate_verdict}" )
+
+    print( f"Classification: {comparison.classification}" )
+
+    print("\n--- Engineering Metric Differences ---")
+
+    print(
+        f"{'Metric':<28}"
+        f"{'Baseline':>10}"
+        f"{'Candidate':>12}"
+        f"{'Difference':>12}"
+        f"{'Classification':>24}"
+    )
+
+    for metric in comparison.metric_comparisons:
+
+        def display(value):
+
+            if value is None:
+                return "N/A"
+
+            return f"{value:.3f}"
+
+        print(
+            f"{metric.metric_name:<28}"
+            f"{display(metric.baseline_value):>10}"
+            f"{display(metric.candidate_value):>12}"
+            f"{display(metric.absolute_difference):>12}"
+            f"{metric.classification:>24}"
+        )
+
+    for note in comparison.notes:
+
+        print(f"Note: {note}")
+
+    print(f"\nSignificant metric changes: " f"{len(comparison.significant_changes)}")
+
+# Converting regression findings into structured data because have to prepare the evidence for AI agent
+# existing dataclasses can be converted into dictionaries using Python's asdict() function
+from dataclasses import asdict
+import json
+
+structured_evidence = asdict(release_report)
+
+structured_evidence["regression_count"] = (release_report.regression_count)
+
+structured_evidence["improvement_count"] = (release_report.improvement_count)
+
+print("\n--- Structured Regression Evidence ---")
+
+print(json.dumps(structured_evidence, indent=4))

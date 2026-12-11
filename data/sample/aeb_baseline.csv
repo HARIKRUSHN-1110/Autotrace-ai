@@ -1,0 +1,7 @@
+timestamp,vehicle_speed,relative_distance,ttc,aeb_state
+0.0,50,40.0,3.0,OFF
+0.1,50,38.5,2.0,ON
+0.2,49,37.0,1.5,ON
+0.3,48,35.6,0.8,ON
+0.4,47,34.3,1.0,OFF
+0.5,46,33.1,1.2,OFF
