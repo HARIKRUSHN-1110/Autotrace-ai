@@ -11,7 +11,7 @@ from autotraceai.analysis.metrics import extract_aeb_metrics
 from autotraceai.analysis.test_result import TestResult, TestVerdict
 from autotraceai.analysis.regression import compare_releases
 from autotraceai.analysis.metrics import extract_aeb_metrics
-
+from autotraceai.analysis.diagnostics import load_diagnostic_events, correlate_aeb_diagnostics
 
 dataset = MeasurementDataset.from_csv("data/sample/aeb_measurement.csv")
 
@@ -1000,3 +1000,51 @@ structured_evidence["improvement_count"] = (release_report.improvement_count)
 print("\n--- Structured Regression Evidence ---")
 
 print(json.dumps(structured_evidence, indent=4))
+
+
+# demonstration of diagnistics analysis
+
+diagnostic_events = load_diagnostic_events("data/sample/candidate_diagnostics.csv")
+diagnostic_results = correlate_aeb_diagnostics(
+    metrics=candidate_metrics,
+    diagnostic_events=diagnostic_events,
+    pre_window=0.1,
+    post_window=0.1,
+)
+
+print("\n--- Diagnostic Event Correlation ---")
+
+print("Total recorded diagnostic events: " f"{len(diagnostic_events)}")
+
+for index, result in enumerate(diagnostic_results, start=1):
+
+    print(f"\nAEB Event {index}")
+
+    print(f"Status: {result.status}")
+
+    print("Activation: " f"{result.event.activation_timestamp} s")
+
+    print("Total correlated events: " f"{result.total_correlated}")
+
+    print("Before activation: " f"{result.before_activation_count}")
+
+    print("During activation: " f"{result.during_activation_count}")
+    print("After deactivation: " f"{result.after_deactivation_count}")
+
+    print("\n--- Correlated Diagnostics ---")
+
+    for item in result.correlations:
+
+        diagnostic = item.diagnostic
+
+        print(
+            f"{diagnostic.timestamp:.3f} s | "
+            f"{diagnostic.ecu:<8} | "
+            f"{diagnostic.event_code:<20} | "
+            f"{diagnostic.severity:<8} | "
+            f"{item.time_from_activation * 1000:+.1f} ms | "
+            f"{item.temporal_relationship}"
+        )
+
+    for note in result.notes:
+        print(f"Note: {note}")

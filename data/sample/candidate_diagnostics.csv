@@ -1,0 +1,7 @@
+timestamp,ecu,event_code,severity,description
+0.02,BCM,STATUS_INFO,INFO,Body controller initialized
+0.12,RADAR,RADAR_TIMEOUT,ERROR,Radar object message timeout
+0.16,ADAS,OBJECT_INVALID,WARNING,Object data marked invalid
+0.25,ESP,BRAKE_WARNING,WARNING,Brake response warning
+0.45,ADAS,SYSTEM_RECOVERY,INFO,ADAS system recovery
+0.80,HVAC,TEMP_WARNING,WARNING,Cabin temperature warning
