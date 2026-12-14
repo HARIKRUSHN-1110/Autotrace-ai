@@ -9,4 +9,4 @@ version = "0.1.0"
 [tool.setuptools.packages.find]
 where = ["src"]
 
-dependencies = ["pandas", "asammdf>=8,<9", "chromadb>=1.0,<2"]
+dependencies = ["pandas", "asammdf>=8,<9", "chromadb>=1.0,<2", "langchain-core>=1,<2", "langchain-openai>=1,<2", "python-dotenv",]
