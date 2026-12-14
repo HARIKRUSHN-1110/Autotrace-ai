@@ -14,6 +14,7 @@ __pycache__/
 data/raw/*
 data/processed/*
 reports/*
+data/chroma_db/
 
 # VS Code
 .vscode/

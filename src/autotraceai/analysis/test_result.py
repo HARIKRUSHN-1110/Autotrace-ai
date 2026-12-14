@@ -3,6 +3,8 @@ from enum import Enum
 from .metrics import AEBMetrics
 
 class TestVerdict(str, Enum):
+
+    __test__= False
     PASS = "PASS"
     FAIL = "FAIL"
     ERROR = "ERROR"

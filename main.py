@@ -1,4 +1,4 @@
-# Practical demonstration of all validations
+# Practical demonstration of all validations, RAG components
 
 from autotraceai.measurement.dataset import MeasurementDataset
 from autotraceai.measurement.sampling import analyze_sampling
@@ -12,6 +12,8 @@ from autotraceai.analysis.test_result import TestResult, TestVerdict
 from autotraceai.analysis.regression import compare_releases
 from autotraceai.analysis.metrics import extract_aeb_metrics
 from autotraceai.analysis.diagnostics import load_diagnostic_events, correlate_aeb_diagnostics
+from autotraceai.rag.vector_store import EngineeringVectorStore
+from autotraceai.rag.retriever import EngineeringRetriever
 
 dataset = MeasurementDataset.from_csv("data/sample/aeb_measurement.csv")
 
@@ -22,86 +24,44 @@ statistics = analyze_sampling(signal.timestamps)
 print(f"Signal: {signal.name}")
 print(f"Sample count: {statistics.sample_count}")
 
-print(
-    f"Mean interval: "
-    f"{statistics.mean_interval:.4f} s"
-)
+print("Mean interval: " f"{statistics.mean_interval:.4f} s")
 
-print(
-    f"Median interval: "
-    f"{statistics.median_interval:.4f} s"
-)
+print("Median interval: " f"{statistics.median_interval:.4f} s")
 
-print(
-    f"Sampling frequency: "
-    f"{statistics.sampling_frequency:.2f} Hz"
-)
+print("Sampling frequency: " f"{statistics.sampling_frequency:.2f} Hz")
 
 print(f"Uniform sampling: {statistics.is_uniform}")
 
 # jitter analysis part comes
-jitter = analyze_jitter(
-    signal.timestamps,
-    expected_interval=0.01,
-)
+jitter = analyze_jitter(signal.timestamps, expected_interval=0.01)
 
 print("\n--- Sampling Jitter Analysis ---")
 
-print(
-    f"Reference interval: "
-    f"{jitter.reference_interval * 1000:.4f} ms"
-)
+print("Reference interval: " f"{jitter.reference_interval * 1000:.4f} ms")
 
-print(
-    f"Mean absolute jitter: "
-    f"{jitter.mean_absolute_jitter * 1000:.4f} ms"
-)
+print("Mean absolute jitter: " f"{jitter.mean_absolute_jitter * 1000:.4f} ms")
 
-print(
-    f"Maximum absolute jitter: "
-    f"{jitter.max_absolute_jitter * 1000:.4f} ms"
-)
+print("Maximum absolute jitter: " f"{jitter.max_absolute_jitter * 1000:.4f} ms")
 
-print(
-    f"RMS jitter: "
-    f"{jitter.rms_jitter * 1000:.4f} ms"
-)
+print("RMS jitter: " f"{jitter.rms_jitter * 1000:.4f} ms")
 
-print(
-    f"Maximum relative jitter: "
-    f"{jitter.max_relative_jitter_percent:.2f}%"
-)
+print("Maximum relative jitter: " f"{jitter.max_relative_jitter_percent:.2f}%")
 
 # temporary demonstration for irregular timestamps
 
 irregular_timestamps = [0.000, 0.011, 0.019, 0.032, 0.041, 0.050]
 
-result = analyze_jitter(
-    irregular_timestamps,
-    expected_interval=0.01,
-)
+result = analyze_jitter(irregular_timestamps, expected_interval=0.01)
 
 print("\n--- Irregular Sampling Analysis ---")
 
-print(
-    f"Mean absolute jitter: "
-    f"{result.mean_absolute_jitter * 1000:.2f} ms"
-)
+print("Mean absolute jitter: " f"{result.mean_absolute_jitter * 1000:.2f} ms")
 
-print(
-    f"Maximum absolute jitter: "
-    f"{result.max_absolute_jitter * 1000:.2f} ms"
-)
+print("Maximum absolute jitter: " f"{result.max_absolute_jitter * 1000:.2f} ms")
 
-print(
-    f"RMS jitter: "
-    f"{result.rms_jitter * 1000:.2f} ms"
-)
+print("RMS jitter: " f"{result.rms_jitter * 1000:.2f} ms")
 
-print(
-    f"Maximum relative jitter: "
-    f"{result.max_relative_jitter_percent:.2f}%"
-)
+print("Maximum relative jitter: " f"{result.max_relative_jitter_percent:.2f}%")
 
 
 # Missing sample detection demonstration
@@ -115,30 +75,15 @@ missing_result = detect_missing_samples(
 
 print("\n--- Missing Sample Detection ---")
 
-print(
-    f"Reference interval: "
-    f"{missing_result.reference_interval * 1000:.2f} ms"
-)
+print("Reference interval: " f"{missing_result.reference_interval * 1000:.2f} ms")
 
-print(
-    f"Recorded samples: "
-    f"{missing_result.recorded_sample_count}"
-)
+print("Recorded samples: " f"{missing_result.recorded_sample_count}")
 
-print(
-    f"Abnormal gaps: "
-    f"{missing_result.gap_count}"
-)
+print("Abnormal gaps: " f"{missing_result.gap_count}")
 
-print(
-    f"Estimated missing samples: "
-    f"{missing_result.estimated_missing_samples}"
-)
+print("Estimated missing samples: " f"{missing_result.estimated_missing_samples}")
 
-print(
-    f"Unexplained gaps: "
-    f"{missing_result.unexplained_gap_count}"
-)
+print("Unexplained gaps: " f"{missing_result.unexplained_gap_count}")
 
 completeness = missing_result.estimated_completeness_percent
 
@@ -151,30 +96,14 @@ for gap in missing_result.gaps:
 
     print("\n--- Gap Details ---")
 
-    print(
-        f"Start timestamp: "
-        f"{gap.start_timestamp * 1000:.2f} ms"
-    )
+    print("Start timestamp: " f"{gap.start_timestamp * 1000:.2f} ms")
 
-    print(
-        f"End timestamp: "
-        f"{gap.end_timestamp * 1000:.2f} ms"
-    )
+    print("End timestamp: " f"{gap.end_timestamp * 1000:.2f} ms")
 
-    print(
-        f"Observed interval: "
-        f"{gap.observed_interval * 1000:.2f} ms"
-    )
+    print("Observed interval: " f"{gap.observed_interval * 1000:.2f} ms")
+    print("Estimated missing samples: " f"{gap.estimated_missing_samples}")
 
-    print(
-        f"Estimated missing samples: "
-        f"{gap.estimated_missing_samples}"
-    )
-
-    print(
-        f"Classification: "
-        f"{gap.classification}"
-    )
+    print("Classification: " f"{gap.classification}" )
 
 
 
@@ -1048,3 +977,34 @@ for index, result in enumerate(diagnostic_results, start=1):
 
     for note in result.notes:
         print(f"Note: {note}")
+
+
+# practical demonstration of RAG components
+
+vector_store = EngineeringVectorStore(database_path="data/chroma_db")
+
+retriever = EngineeringRetriever(vector_store=vector_store)
+
+query = ("How could radar timeout and invalid object data contribute to delayed AEB activation?")
+
+retrieved_knowledge = retriever.retrieve(query=query, top_k=3)
+
+print("\n--- Engineering Knowledge Retrieval ---")
+
+print(f"Query: {query}")
+
+print("Available chunks: " f"{vector_store.document_count}" )
+
+print("Retrieved chunks: " f"{len(retrieved_knowledge)}" )
+
+for index, document in enumerate(retrieved_knowledge, start=1):
+
+    print(f"\n--- Retrieved Document {index} ---")
+
+    print(f"Source: {document.source}")
+
+    print(f"Chunk ID: {document.chunk_id}")
+
+    print("Cosine distance: " f"{document.distance:.4f}")
+
+    print(f"Content: {document.content}")
