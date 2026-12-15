@@ -60,7 +60,10 @@ def build_engineering_tools(
         "baseline": baseline,
         "candidate": candidate,
     }
-
+   
+    # langchain Literal validation -> 'release' is expected to contain one of two strings : either Baseline or candidate, nothing else
+    # It returns the entire candidate InvestigationRun object. We can then access like:
+    #                   - run.dataset, run.software_version, run.diagnostics, run.verdict
     def get_run(release: Literal["baseline", "candidate"]) -> InvestigationRun:
         return runs[release]
     

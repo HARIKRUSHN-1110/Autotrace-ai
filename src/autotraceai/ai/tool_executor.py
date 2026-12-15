@@ -2,7 +2,30 @@ import json
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from .prompts import ENGINEERING_SYSTEM_PROMPT
 
-# This function is for:
+# Workflow of tool calling
+# --------------------------------------
+# e.g. tool_registry = {
+#       "analyze_measurement": analyze_measurement,
+#       "correlate_diagnostics": correlate_diagnostics,
+#       "search_engineering_knowledge": search_engineering_knowledge}
+
+# so when LLM requests a tool, it returns a dictionary like this:
+#    tool_call = {
+#    "name": "correlate_diagnostics",
+#    "args": {"release": "candidate"},
+#    "id": "call_001"}
+
+# access its values using dictionary keys:
+#   tool_name = tool_call["name"]
+#   arguments = tool_call["args"]
+#   call_id = tool_call["id"]
+
+# and then:
+#   selected_tool = tool_registry[tool_name]
+#   result = selected_tool.invoke(arguments)
+# -------------------------------------------
+
+# This below function is for the execution of single tool:
 #   - finding the requested tool in our registered tools
 #   - executing it with the provided arguments
 #   - handling execution failures
@@ -30,7 +53,7 @@ def execute_tool_call(
     selected_tool = tool_registry[tool_name]
 
     try:
-
+        # actual execution happens
         result = selected_tool.invoke(arguments)
 
         if not isinstance(result, str):
@@ -55,6 +78,11 @@ def execute_tool_call(
         name=tool_name,
     )
 
+# LangChain returns an AIMessage object containing attributes such as:
+#       -response.content
+#       -response.tool_callsresponse.
+#       -invalid_tool_calls
+#       -response.response_metadata
 def run_tool_calling(
     llm,
     tools,
@@ -98,6 +126,7 @@ def run_tool_calling(
         messages.append(response)
 
         # Step 3: Stop when no tools are requested
+        # response.tool_calls is a built in attribute of LangChain AIMessage class
         if not response.tool_calls:
             return messages
 
