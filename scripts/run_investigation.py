@@ -8,7 +8,7 @@ from autotraceai.rag.vector_store import EngineeringVectorStore
 from autotraceai.rag.retriever import EngineeringRetriever
 from autotraceai.ai.llm import create_llm
 from autotraceai.ai.tools import InvestigationRun,build_engineering_tools
-from autotraceai.ai.tool_executor import run_tool_calling
+from autotraceai.ai.investigation_graph import run_investigation
 
 
 def main():
@@ -56,30 +56,19 @@ def main():
 
     query = input("\nEnter your investigation query: ")
 
-    messages = run_tool_calling(
+    result = run_investigation(
         llm=llm,
         tools=tools,
         query=query,
     )
 
-    print("\n--- Tool Execution Trace ---")
+    messages = result["messages"]
 
-    for message in messages:
-
-        if isinstance(message, AIMessage):
-
-            for call in message.tool_calls:
-
-                print(f"\nRequested tool: {call['name']}")
-
-                print(f"Arguments: {call['args']}")
-
-        elif isinstance(message, ToolMessage):
-
-            print(f"Result received: {message.name}")
+    print("\n--- Investigation Statistics ---")
+    print("LLM rounds:", result["rounds"])
+    print("Tool calls:", result["tool_calls_used"])
 
     print("\n--- Final Investigation Report ---")
-
     print(messages[-1].content)
 
 
