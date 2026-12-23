@@ -3,7 +3,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from .prompts import ENGINEERING_SYSTEM_PROMPT
 
 # Workflow of tool calling
-# --------------------------------------
+# --------------------------------------------------------------------
 # e.g. tool_registry = {
 #       "analyze_measurement": analyze_measurement,
 #       "correlate_diagnostics": correlate_diagnostics,
@@ -23,7 +23,7 @@ from .prompts import ENGINEERING_SYSTEM_PROMPT
 # and then:
 #   selected_tool = tool_registry[tool_name]
 #   result = selected_tool.invoke(arguments)
-# -------------------------------------------
+# ---------------------------------------------------------------------
 
 # This below function is for the execution of single tool:
 #   - finding the requested tool in our registered tools

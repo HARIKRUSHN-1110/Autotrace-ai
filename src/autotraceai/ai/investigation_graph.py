@@ -1,3 +1,5 @@
+# this module is for graph generation
+
 from typing import Literal
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -7,7 +9,7 @@ from langgraph.prebuilt import ToolNode
 from .state import InvestigationState
 from .prompts import ENGINEERING_SYSTEM_PROMPT
 
-
+# LangGraph orchestration
 def build_investigation_graph(
     llm,
     tools,
@@ -87,7 +89,7 @@ def build_investigation_graph(
     return graph.compile()
 
 # Implementing the single-agent investigation runner
-
+# it is only used for single agent like for testing as well
 def run_investigation(
     llm,
     tools,
