@@ -9,7 +9,7 @@ from autotraceai.rag.vector_store import EngineeringVectorStore
 from autotraceai.rag.retriever import EngineeringRetriever
 from autotraceai.ai.llm import create_llm
 from autotraceai.ai.tools import InvestigationRun,build_engineering_tools
-
+from autotraceai.ai.sessions import create_session_id, open_session_graph, run_session_turn, get_session_history
 # for running multi agent investigation graph 
 from autotraceai.ai.multi_agent_graph import run_multi_agent_investigation
 
@@ -57,28 +57,54 @@ def main():
     print("\n--- AutoTrace AI ---")
     print("LLM-powered engineering investigation")
 
-    query = input("\nEnter your investigation query: ")
+    db_path = (Path(__file__).resolve().parents[1] / "data" / "sessions" / "investigations.sqlite")
 
-    # running multi agent workflow
-    result = run_multi_agent_investigation(llm=llm, tools=tools, query=query)
+    session_id = input("Enter session ID or press Enter for a new session: ").strip()
 
-    print("\n--- Engineering Agent ---")
-    print(result["engineering"]["summary"])
+    if not session_id:
+        session_id = create_session_id()
 
-    print("\n--- Knowledge Agent ---")
-    print(result["knowledge"]["summary"])
+    print("\nSession ID:", session_id)
 
-    print("\n--- Final Investigation Report ---")
-    print(result["report"])
+    with open_session_graph(
+        llm=llm,
+        tools=tools,
+        db_path=db_path,
+    ) as graph:
 
-    print("\n--- Investigation Statistics ---")
+        history = get_session_history(graph, session_id)
 
-    engineering = result["engineering"]
-    knowledge = result["knowledge"]
+        print("Previous investigation turns:", len(history))
 
-    print("Total LLM rounds:", engineering["rounds"] + knowledge["rounds"] + 1)
+        while True:
+            # it will repeatedly ask for Engineer: input
+            query = input("\nEngineer: ").strip()
 
-    print("Total tool calls:", engineering["tool_calls_used"] + knowledge["tool_calls_used"])
+            if query.lower() == "exit":
+                break
+
+            if query == "/new":
+                session_id = create_session_id()
+                print("New session:", session_id)
+                continue
+
+            if query == "/history":
+                history = get_session_history(graph, session_id)
+
+                for index, turn in enumerate(history, start=1):
+                    print(f"\nInvestigation {index}")
+                    print("Query:", turn["query"])
+                    print("Report:", turn["report"])
+
+                continue
+
+            if not query:
+                continue
+
+            result = run_session_turn(graph=graph, session_id=session_id, query=query)
+
+            print("\n--- AutoTrace AI Report ---")
+            print(result["report"])
 
 
 if __name__ == "__main__":

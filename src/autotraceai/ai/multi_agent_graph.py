@@ -3,7 +3,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langgraph.graph import StateGraph, START, END
 from .state import MultiAgentState, SpecialistResult
 from .investigation_graph import build_investigation_graph
-from .prompts import ENGINEERING_AGENT_PROMPT, KNOWLEDGE_AGENT_PROMPT, REPORT_AGENT_PROMPT
+from .prompts import ENGINEERING_AGENT_PROMPT, KNOWLEDGE_AGENT_PROMPT, REPORT_AGENT_PROMPT, MEMORY_CONTEXT_PROMPT
 
 def run_specialist(
     graph,
@@ -58,7 +58,7 @@ def run_specialist(
 # Building the specialized agents
 # allocated a maximum of five engineering rounds and three knowledge rounds,and then one report generation call. These are adjustable execution limits, both specialists can use the same LLM while maintaining independent prompts, tools and conversation histories
 
-def build_multi_agent_graph(llm, tools):
+def build_multi_agent_graph(llm, tools, checkpointer=None):
 
     engineering_tool_names = {
         "analyze_measurement",
@@ -104,13 +104,18 @@ def build_multi_agent_graph(llm, tools):
 
         return {"next_step": "report"}
 
-
+    # why [-3:]? : storing the complete conversation history while passing only the latest three completed investigation turns to the LLM. it can be edited later.
     def engineering_node(state: MultiAgentState):
+
+        context = json.dumps({
+            "query": state["query"],
+            "recent_history": state.get("history", [])[-3:],
+        }, indent=2, default=str)
 
         result = run_specialist(
             graph=engineering_graph,
-            prompt=ENGINEERING_AGENT_PROMPT,
-            task=state["query"],
+            prompt=(ENGINEERING_AGENT_PROMPT + MEMORY_CONTEXT_PROMPT),
+            task=context,
             max_rounds=5,
         )
 
@@ -122,11 +127,12 @@ def build_multi_agent_graph(llm, tools):
         context = json.dumps({
             "query": state["query"],
             "engineering": state["engineering"],
+            "recent_history": state.get("history", [])[-3:],
         }, indent=2, default=str)
 
         result = run_specialist(
             graph=knowledge_graph,
-            prompt=KNOWLEDGE_AGENT_PROMPT,
+            prompt=(KNOWLEDGE_AGENT_PROMPT + MEMORY_CONTEXT_PROMPT),
             task=context,
             max_rounds=3,
         )
@@ -140,14 +146,28 @@ def build_multi_agent_graph(llm, tools):
             "query": state["query"],
             "engineering": state["engineering"],
             "knowledge": state["knowledge"],
+            "recent_history": state.get("history", [])[-3:],
         }, indent=2, default=str)
 
         response = llm.invoke([
-            SystemMessage(content=REPORT_AGENT_PROMPT),
-            HumanMessage(content=context)
+            SystemMessage(content=(REPORT_AGENT_PROMPT + MEMORY_CONTEXT_PROMPT)),
+            HumanMessage(content=context),
         ])
 
-        return {"report": str(response.content)}
+        if not response.content:
+            raise RuntimeError("Empty investigation report.")
+
+        report = str(response.content)
+
+        return {
+            "report": report,
+            "history": [
+                {
+                    "query": state["query"],
+                    "report": report,
+                }
+            ],
+        }
 
 
     def route_supervisor(state: MultiAgentState):
@@ -179,9 +199,28 @@ def build_multi_agent_graph(llm, tools):
     graph.add_edge("knowledge", "supervisor")
     graph.add_edge("report", END)
 
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
+
 
 # Executing the multi agent workflow
+
+def invoke_investigation_turn(
+    graph,
+    query: str,
+    config=None,
+) -> MultiAgentState:
+
+    initial_state: MultiAgentState = {
+        "query": query,
+        "engineering": None,
+        "knowledge": None,
+        "next_step": "engineering",
+        "report": "",
+        "history": [],
+    }
+
+    return graph.invoke(initial_state, config=config)
+
 
 def run_multi_agent_investigation(
     llm,
@@ -191,12 +230,4 @@ def run_multi_agent_investigation(
 
     graph = build_multi_agent_graph(llm=llm, tools=tools)
 
-    initial_state: MultiAgentState = {
-        "query": query,
-        "engineering": None,
-        "knowledge": None,
-        "next_step": "engineering",
-        "report": "",
-    }
-
-    return graph.invoke(initial_state)
+    return invoke_investigation_turn(graph=graph, query=query)
