@@ -10,8 +10,8 @@ from autotraceai.rag.retriever import EngineeringRetriever
 from autotraceai.ai.llm import create_llm
 from autotraceai.ai.tools import InvestigationRun,build_engineering_tools
 from autotraceai.ai.investigation_graph import run_investigation
-
-
+# this imports only for saving reports
+from autotraceai.ai.reports import extract_tool_evidence, generate_structured_report, render_markdown
 def main():
 
     project_root = Path(__file__).resolve().parents[1]
@@ -72,6 +72,15 @@ def main():
     print("\n--- Final Investigation Report ---")
     print(messages[-1].content)
 
+    # imported from reports.py file for human readable schema
+    structured_report = generate_structured_report(
+    llm=llm,
+    query=query,
+    evidence=extract_tool_evidence( result["messages"] ),
+    context={"agent_summary": str( result["messages"][-1].content )},
+    )
+
+    print(render_markdown(structured_report))
 
 if __name__ == "__main__":
     main()

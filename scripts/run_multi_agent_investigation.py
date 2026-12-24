@@ -13,6 +13,8 @@ from autotraceai.ai.sessions import create_session_id, open_session_graph, run_s
 # for running multi agent investigation graph 
 from autotraceai.ai.multi_agent_graph import run_multi_agent_investigation
 
+from autotraceai.ai.reports import save_report
+
 
 def main():
 
@@ -105,6 +107,14 @@ def main():
 
             print("\n--- AutoTrace AI Report ---")
             print(result["report"])
+
+            # saving report
+            json_path, markdown_path = save_report(
+                report_bundle=result["structured_report"],
+                output_dir=db_path.parent.parent / "reports",
+            )
+            print("\nJSON report saved:", json_path)
+            print("Markdown report saved:", markdown_path)
 
 
 if __name__ == "__main__":

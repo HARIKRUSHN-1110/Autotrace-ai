@@ -16,6 +16,7 @@ data/processed/*
 reports/*
 data/chroma_db/
 data/sessions/
+/data/reports/
 
 # VS Code
 .vscode/

@@ -30,3 +30,5 @@ class MultiAgentState(TypedDict):
     next_step: Literal["engineering", "knowledge", "report"]
     report: str
     history: Annotated[list[InvestigationTurn], operator.add]
+    
+    structured_report: dict | None

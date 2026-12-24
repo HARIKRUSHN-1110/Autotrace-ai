@@ -1,0 +1,228 @@
+# this file only implement the report schema including structured standardized reports, schema validation, human readable
+
+import json
+from pathlib import Path
+from uuid import uuid4
+from pydantic import BaseModel, ConfigDict
+from langchain_core.messages import AIMessage, ToolMessage, HumanMessage, SystemMessage
+from .prompts import STRUCTURED_REPORT_PROMPT
+
+# using 'pydantic' because previously, LLM returned a complete report in natural language. Now every engineering finding will follow a defined structure
+
+# defines the structure of an individual finding
+# ConfigDict(extra=forbid): rejects unexpected fields
+class ReportItem(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    evidence_refs: list[str]
+
+# defines the complete report structure
+class InvestigationReport(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+    summary: ReportItem
+    confirmed_findings: list[ReportItem]
+    relevant_requirements: list[ReportItem]
+    possible_causes: list[ReportItem]
+    recommended_checks: list[ReportItem]
+    limitations: list[str]
+
+# implementing evidence extraction
+def extract_tool_evidence(messages):
+
+    tool_calls = {}
+    evidence = []
+
+    for message in messages:
+
+        if isinstance(message, AIMessage):
+
+            for call in message.tool_calls:
+                tool_calls[call["id"]] = call
+
+        elif isinstance(message, ToolMessage):
+
+            call = tool_calls.get(message.tool_call_id, {})
+            
+            # status: consists 'success' or 'error' -> tool executed successfully or not
+            evidence.append({
+                "tool": message.name or call.get("name"),
+                "tool_call_id": message.tool_call_id,
+                "arguments": call.get("args", {}),
+                "result": message.content,
+                "status": message.status,
+            })
+
+    return evidence
+
+# implementing the evidence catalog
+# e.g  E01: Diagnostic correlation
+#           correlate_diagnostics
+#           RADAR_TIMEOUT - 80 ms before AEB activation.
+#      E02: Engineering knowledge
+#           search_engineering_knowledge
+#           Radar timeout explanation from radar_diagnostics.md.
+
+#      Possible cause: Delayed radar messages may have affected object availability during AEB processing. [E01, E02]
+# original API generated tool call IDs remain available internally. The engineer sees readable references like E01 and E02
+def build_evidence_catalog(evidence):
+
+    return [
+        {
+            **record,
+            "reference": f"E{index:02d}",
+        }
+        for index, record in enumerate(evidence, start=1)
+    ]
+
+# evidence validation
+# it is important because suppose the actual evidence catalog contains only E01 and E02, but the LLM references E09. deterministic validation function will detect the invalid reference
+def validate_evidence_references(report: InvestigationReport, catalog):
+
+    valid_refs = {
+        record["reference"]
+        for record in catalog
+        if record["status"] == "success"
+    }
+
+    grounded_items = (report.confirmed_findings + report.relevant_requirements + report.possible_causes)
+
+    for item in grounded_items:
+
+        if not item.evidence_refs:
+            raise ValueError(f"Missing evidence reference: {item.text}")
+
+    all_items = ([report.summary] + grounded_items + report.recommended_checks)
+
+    for item in all_items:
+
+        invalid_refs = (set(item.evidence_refs) - valid_refs)
+        if invalid_refs:
+            raise ValueError(f"Invalid evidence references: {invalid_refs}")
+        
+# structured report generation
+
+def generate_structured_report(llm, query: str, evidence, context=None):
+
+    catalog = build_evidence_catalog(evidence)
+
+    # internal API identifiers are excluded from the prompt.
+    report_evidence = [
+        {
+            key: value
+            for key, value in record.items()
+            if key != "tool_call_id"
+        }
+        for record in catalog
+    ]
+    # using built in LangChain method 'with_structured_output()' that configures specified schema
+    # method="json_schema" : openAI's native structured output capability
+    structured_llm = llm.with_structured_output(InvestigationReport, method="json_schema", strict=True)
+
+    payload = {
+        "query": query,
+        "evidence": report_evidence,
+        "context": context or {},
+    }
+    # following will return validated 'InvestigationReport' objcet
+    # then model_dump() will convert the pydantic object into dictionary so that it can be stored in LangGraph state and serialize as JSON
+    report = structured_llm.invoke([
+        SystemMessage(content=STRUCTURED_REPORT_PROMPT),
+        HumanMessage(content=json.dumps(payload, indent=2, default=str)),
+    ])
+
+    if not isinstance(report, InvestigationReport):
+        raise RuntimeError("Structured report generation failed.")
+
+    validate_evidence_references(report, catalog)
+
+    return {
+        "query": query,
+        "report": report.model_dump(mode="json"),
+        "evidence": catalog,
+    }
+
+# generating a human readable report
+# markdown report is generated deterministically from the structured report, so don't need another LLM call to format it
+def render_markdown(report_bundle):
+
+    # model_validate() is a built in class method of Pydantic's BaseModel and can access it after inheriting
+    report = InvestigationReport.model_validate(report_bundle["report"])
+
+    def format_item(item):
+
+        refs = ", ".join(item.evidence_refs)
+
+        if refs:
+            return f"{item.text} [{refs}]"
+
+        return item.text
+
+    lines = [
+        "# ADAS Software Investigation Report",
+        "\n## Investigation Summary",
+        format_item(report.summary),
+    ]
+
+    sections = [
+        ("Confirmed Engineering Findings", report.confirmed_findings),
+
+        ("Relevant Requirements and Knowledge", report.relevant_requirements),
+
+        ("Possible Root Causes", report.possible_causes),
+
+        ("Recommended Further Investigations", report.recommended_checks),
+    ]
+
+    for title, items in sections:
+
+        lines.append(f"\n## {title}")
+
+        if not items:
+            lines.append("No relevant findings available.")
+
+        for item in items:
+            lines.append(f"- {format_item(item)}")
+
+    lines.append("\n## Evidence Limitations")
+
+    for limitation in report.limitations:
+        lines.append(f"- {limitation}")
+
+    lines.append("\n## Evidence References")
+
+    for record in report_bundle["evidence"]:
+
+        arguments = ", ".join(
+            f"{key}={value}"
+            for key, value in record["arguments"].items()
+        )
+
+        lines.append(
+            f"- [{record['reference']}] "
+            f"{record['tool']} ({arguments}) "
+            f"— {record['status']}"
+        )
+
+    return "\n".join(lines)
+
+
+# saving report and persistence
+def save_report(report_bundle, output_dir):
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    report_id = uuid4().hex
+
+    json_path = output_dir / f"{report_id}.json"
+    markdown_path = output_dir / f"{report_id}.md"
+
+    json_path.write_text(
+        json.dumps(report_bundle, indent=2, ensure_ascii=False, default=str),
+        encoding="utf-8",
+    )
+
+    markdown_path.write_text(render_markdown(report_bundle), encoding="utf-8")
+
+    return json_path, markdown_path

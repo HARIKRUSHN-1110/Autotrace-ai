@@ -5,6 +5,8 @@ from .state import MultiAgentState, SpecialistResult
 from .investigation_graph import build_investigation_graph
 from .prompts import ENGINEERING_AGENT_PROMPT, KNOWLEDGE_AGENT_PROMPT, REPORT_AGENT_PROMPT, MEMORY_CONTEXT_PROMPT
 
+from .reports import extract_tool_evidence, generate_structured_report, render_markdown
+
 def run_specialist(
     graph,
     prompt: str,
@@ -28,25 +30,7 @@ def run_specialist(
 
     messages = result["messages"]
 
-    # extracting evidence separately because the shared state preserves both the agent's interpretation and the original tool output, including the tool arguments and call ID. So, This will allow report generation to inspect the actual engineering evidence
-    evidence = []
-    tool_arguments = {}
-
-    for message in messages:
-
-        if isinstance(message, AIMessage):
-            for call in message.tool_calls:
-                tool_arguments[call["id"]] = call["args"]
-
-        elif isinstance(message, ToolMessage):
-            evidence.append({
-                "tool": message.name,
-                "tool_call_id": message.tool_call_id,
-                "arguments": tool_arguments.get(
-                    message.tool_call_id, {}
-                ),
-                "result": message.content,
-            })
+    evidence = extract_tool_evidence(messages)
 
     return {
         "summary": str(messages[-1].content),
@@ -54,7 +38,6 @@ def run_specialist(
         "rounds": result["rounds"],
         "tool_calls_used": result["tool_calls_used"],
     }
-
 # Building the specialized agents
 # allocated a maximum of five engineering rounds and three knowledge rounds,and then one report generation call. These are adjustable execution limits, both specialists can use the same LLM while maintaining independent prompts, tools and conversation histories
 
@@ -142,29 +125,33 @@ def build_multi_agent_graph(llm, tools, checkpointer=None):
 
     def report_node(state: MultiAgentState):
 
-        context = json.dumps({
-            "query": state["query"],
-            "engineering": state["engineering"],
-            "knowledge": state["knowledge"],
+        engineering = state["engineering"]
+        knowledge = state["knowledge"]
+
+        evidence = ( engineering["evidence"] + knowledge["evidence"] )
+
+        context = {
+            "engineering_summary": engineering["summary"],
+            "knowledge_summary": knowledge["summary"],
             "recent_history": state.get("history", [])[-3:],
-        }, indent=2, default=str)
+        }
 
-        response = llm.invoke([
-            SystemMessage(content=(REPORT_AGENT_PROMPT + MEMORY_CONTEXT_PROMPT)),
-            HumanMessage(content=context),
-        ])
-
-        if not response.content:
-            raise RuntimeError("Empty investigation report.")
-
-        report = str(response.content)
+        structured_report = generate_structured_report(
+            llm=llm,
+            query=state["query"],
+            evidence=evidence,
+            context=context,
+        )
+        # render_markdown(): imported from reports.py for human readable report
+        markdown_report = render_markdown(structured_report)
 
         return {
-            "report": report,
+            "structured_report": structured_report,
+            "report": markdown_report,
             "history": [
                 {
                     "query": state["query"],
-                    "report": report,
+                    "report": markdown_report,
                 }
             ],
         }
@@ -217,6 +204,7 @@ def invoke_investigation_turn(
         "next_step": "engineering",
         "report": "",
         "history": [],
+        "structured_report": None
     }
 
     return graph.invoke(initial_state, config=config)
