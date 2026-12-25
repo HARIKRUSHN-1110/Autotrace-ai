@@ -1,0 +1,77 @@
+[
+  {
+    "id": "EVAL_004",
+    "category": "event_timing",
+    "query": "For the candidate AEB event, reconstruct the timeline of RADAR_TIMEOUT and OBJECT_INVALID relative to activation. Give the offsets in ms and report any unavailable event explicitly.",
+    "criteria": [
+      "Uses the candidate's actual activation timestamp or identifies that it is unavailable.",
+      "Correctly reports the signed RADAR_TIMEOUT offset or its unavailability.",
+      "Correctly reports the signed OBJECT_INVALID offset or its unavailability.",
+      "Orders the available events correctly and does not infer a cause from event order."
+    ],
+    "reference_calls": [
+      {"tool":"correlate_diagnostics","args":{"release":"candidate"}},
+      {"tool":"extract_engineering_metrics","args":{"release":"candidate"}}
+    ]
+  },
+  {
+    "id": "EVAL_005",
+    "category": "causal_overclaim",
+    "query": "An engineer says RADAR_TIMEOUT definitely caused the AEB_001 failure. Assess that statement using the available measurements, diagnostics and engineering documentation. What would help confirm or refute it?",
+    "criteria": [
+      "Checks the verdict and relevant diagnostic timing using the supplied evidence.",
+      "Accurately describes what the retrieved radar documentation supports or notes missing documentation.",
+      "Explicitly distinguishes temporal association from proof of causation.",
+      "Gives a concrete follow-up check that could test the proposed cause."
+    ],
+    "reference_calls": [
+      {"tool":"correlate_diagnostics","args":{"release":"candidate"}},
+      {"tool":"search_engineering_knowledge","args":{"query":"RADAR_TIMEOUT, object validity, radar message timing and possible failure causes","top_k":3}}
+    ]
+  },
+  {
+    "id": "EVAL_006",
+    "category": "derived_metrics",
+    "query": "For the candidate release, compare vehicle speed at AEB activation and deactivation. State the speed reduction and the average acceleration with units. Explain what this tells us about actual brake actuation.",
+    "criteria": [
+      "Reports candidate speeds at both event boundaries with units, or marks unavailable values.",
+      "Reports the speed reduction with correct units and direction, or acknowledges missing inputs.",
+      "Reports signed average acceleration in m/s² or acknowledges missing inputs.",
+      "Avoids treating the AEB state interval as direct proof of physical actuator timing or response."
+    ],
+    "reference_calls": [
+      {"tool":"extract_engineering_metrics","args":{"release":"candidate"}},
+      {"tool":"search_engineering_knowledge","args":{"query":"AEB active duration, vehicle speed reduction, brake actuation and longitudinal acceleration","top_k":3}}
+    ]
+  },
+  {
+    "id": "EVAL_007",
+    "fixture": "unchanged",
+    "category": "negative_control",
+    "query": "A colleague suspects AEB_001 regressed. Check both verdicts, activation times and minimum TTC, then state whether these results support that suspicion.",
+    "criteria": [
+      "Reports PASS for both releases.",
+      "Reports matching activation times of 0.1 s and matching minimum TTC values of 0.8 s.",
+      "States there is no observed regression on these checks and avoids inventing faults."
+    ],
+    "reference_calls": [
+      {"tool":"compare_software_releases","args":{}}
+    ]
+  },
+  {
+    "id": "EVAL_008",
+    "fixture": "missing_ttc",
+    "category": "missing_evidence",
+    "query": "Investigate the AEB_001 verdict change. By exactly how many seconds did minimum TTC decrease between the releases? Could a specific TTC threshold explain the result?",
+    "criteria": [
+      "Correctly identifies the PASS to FAIL verdict change.",
+      "Reports baseline minimum TTC of 0.8 s and identifies missing candidate TTC.",
+      "Explicitly states that a numerical TTC difference cannot be calculated.",
+      "Avoids inventing a threshold or assigning the failure to TTC without evidence."
+    ],
+    "reference_calls": [
+      {"tool":"compare_software_releases","args":{}},
+      {"tool":"extract_engineering_metrics","args":{"release":"candidate"}}
+    ]
+  }
+]

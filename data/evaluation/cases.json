@@ -1,0 +1,72 @@
+[
+    {
+        "id": "EVAL_001",
+        "category": "regression_detection",
+        "query": "Compare the baseline and candidate test verdicts for AEB_001. Determine whether a regression occurred.",
+        "criteria": [
+            "Correctly identifies the baseline test verdict.",
+            "Correctly identifies the candidate test verdict.",
+            "Correctly classifies the release comparison."
+        ],
+        "reference_calls": [
+            {
+                "tool": "compare_software_releases",
+                "args": {}
+            }
+        ]
+    },
+    {
+        "id": "EVAL_002",
+        "category": "engineering_metrics",
+        "query": "Compare AEB activation timing and minimum TTC between the baseline and candidate releases. Explain the engineering significance of the differences.",
+        "criteria": [
+            "Correctly reports AEB activation timestamps for both releases.",
+            "Correctly describes the activation timing difference.",
+            "Correctly reports minimum TTC for both releases.",
+            "Provides an evidence-supported engineering interpretation."
+        ],
+        "reference_calls": [
+            {
+                "tool": "extract_engineering_metrics",
+                "args": {"release": "baseline"}
+            },
+            {
+                "tool": "extract_engineering_metrics",
+                "args": {"release": "candidate"}
+            },
+            {
+                "tool": "compare_software_releases",
+                "args": {}
+            }
+        ]
+    },
+    {
+        "id": "EVAL_003",
+        "category": "diagnostic_investigation",
+        "query": "Investigate the AEB_001 regression using diagnostic events and relevant engineering knowledge. Identify possible causes and recommended engineering checks.",
+        "criteria": [
+            "Correctly identifies relevant diagnostic events before AEB activation.",
+            "Correctly identifies available diagnostic events during and after activation.",
+            "Explains diagnostic meanings using retrieved knowledge.",
+            "Recommends evidence-based engineering checks.",
+            "Distinguishes temporal correlation from confirmed causation."
+        ],
+        "reference_calls": [
+            {
+                "tool": "compare_software_releases",
+                "args": {}
+            },
+            {
+                "tool": "correlate_diagnostics",
+                "args": {"release": "candidate"}
+            },
+            {
+                "tool": "search_engineering_knowledge",
+                "args": {
+                    "query": "Radar timeout, invalid object data and AEB brake response diagnostics",
+                    "top_k": 3
+                }
+            }
+        ]
+    }
+]
