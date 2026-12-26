@@ -1,4 +1,5 @@
 # this module is for running multi agent workflow only
+# this file name renamed from 'run_multi_agent_investigation.py' to 'run_session.py' after setting the single agent architecture as default
 
 from pathlib import Path
 from langchain_core.messages import AIMessage,ToolMessage
@@ -14,9 +15,15 @@ from autotraceai.ai.sessions import create_session_id, open_session_graph, run_s
 from autotraceai.ai.multi_agent_graph import run_multi_agent_investigation
 
 from autotraceai.ai.reports import save_report
-
+import argparse
 
 def main():
+
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument("--architecture", choices=["single", "multi"], default="single")
+    args = parser.parse_args()
+    print("Agent architecture:", args.architecture)
 
     project_root = Path(__file__).resolve().parents[1]
 
@@ -72,6 +79,7 @@ def main():
         llm=llm,
         tools=tools,
         db_path=db_path,
+        architecture=args.architecture,
     ) as graph:
 
         history = get_session_history(graph, session_id)
@@ -103,7 +111,14 @@ def main():
             if not query:
                 continue
 
-            result = run_session_turn(graph=graph, session_id=session_id, query=query)
+            # investigation failure will return control to the engineer instead of terminating the application
+            try:
+
+                result = run_session_turn(graph=graph, session_id=session_id, query=query)
+
+            except Exception as exc:
+                print(f"Investigation failed: {exc}")
+                continue
 
             print("\n--- AutoTrace AI Report ---")
             print(result["report"])

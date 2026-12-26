@@ -175,14 +175,12 @@ Every item in confirmed_findings, relevant_requirements
 and possible_causes must contain at least one valid
 evidence reference from the current investigation.
 
-If a possible cause has no supporting evidence,
-omit it from possible_causes.
+Support factual claims in the summary with evidence.
 
-Describe missing information in limitations.
-Suggest additional measurements or checks in
-recommended_checks.
+If supporting evidence is unavailable, omit the
+unsupported claim and describe the limitation.
 
-Do not attach unrelated evidence references merely
+Do not invent or attach unrelated evidence references
 to satisfy validation.
 """
 

@@ -83,7 +83,7 @@ def execute_agent(architecture, llm, tools, query):
         # both return the same format and execution state
         return (
             report,
-            state["rounds"] + 1,
+            state["rounds"] + report["report_generation_attempts"],
             state["tool_calls_used"],
         )
 
@@ -96,11 +96,12 @@ def execute_agent(architecture, llm, tools, query):
 
         return (
             state["structured_report"],
+
             engineering["rounds"]
             + knowledge["rounds"]
-            + 1,
-            engineering["tool_calls_used"]
-            + knowledge["tool_calls_used"],
+            + state["structured_report"]["report_generation_attempts"],
+            
+            engineering["tool_calls_used"] + knowledge["tool_calls_used"],
         )
 
     raise ValueError(f"Unknown architecture: {architecture}")

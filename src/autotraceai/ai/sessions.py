@@ -19,15 +19,16 @@ def session_config(session_id: str) -> dict:
 
 # sqliteSaver: persists graph state in SQLite
 # @contextmanager: manages the database connection lifecycle
+# retain "multi" as the default in the existing multi-agent graph builder for compatibility with benchmarking code. The actual session interface now defaults to "single".
 @contextmanager
-def open_session_graph(llm, tools, db_path):
+def open_session_graph(llm, tools, db_path, architecture: str = "single"):
 
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     with SqliteSaver.from_conn_string(str(db_path)) as checkpointer:
 
-        graph = build_multi_agent_graph(llm=llm, tools=tools, checkpointer=checkpointer)
+        graph = build_multi_agent_graph(llm=llm, tools=tools, checkpointer=checkpointer, architecture=architecture)
 
         yield graph
 

@@ -3,7 +3,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langgraph.graph import StateGraph, START, END
 from .state import MultiAgentState, SpecialistResult
 from .investigation_graph import build_investigation_graph
-from .prompts import ENGINEERING_AGENT_PROMPT, KNOWLEDGE_AGENT_PROMPT, REPORT_AGENT_PROMPT, MEMORY_CONTEXT_PROMPT
+from .prompts import ENGINEERING_AGENT_PROMPT, KNOWLEDGE_AGENT_PROMPT, REPORT_AGENT_PROMPT, MEMORY_CONTEXT_PROMPT, ENGINEERING_SYSTEM_PROMPT
 
 from .reports import extract_tool_evidence, generate_structured_report, render_markdown
 
@@ -40,8 +40,14 @@ def run_specialist(
     }
 # Building the specialized agents
 # allocated a maximum of five engineering rounds and three knowledge rounds,and then one report generation call. These are adjustable execution limits, both specialists can use the same LLM while maintaining independent prompts, tools and conversation histories
+# after evaluation, decided to go with default single agent architecture, by passing 'multi' argument explicitly as below
+# Optional multi-agent mode: python scripts/run_session.py --architecture multi
+def build_multi_agent_graph(llm, tools, checkpointer=None, architecture: str = "multi"):
 
-def build_multi_agent_graph(llm, tools, checkpointer=None):
+    if architecture not in ("single", "multi"):
+        raise ValueError("Invalid architecture.")
+
+    tools = list(tools)
 
     engineering_tool_names = {
         "analyze_measurement",
@@ -60,29 +66,41 @@ def build_multi_agent_graph(llm, tools, checkpointer=None):
         if tool.name == "search_engineering_knowledge"
     ]
 
-    if not engineering_tools or not knowledge_tools:
-        raise ValueError("Engineering and knowledge tools are required.")
+    # The single-agent mode receives all available tools. The multi-agent mode retains separate tool access.
+
+    if architecture == "single":
+
+        engineering_tools = tools
+
+    elif not engineering_tools or not knowledge_tools:
+
+        raise ValueError( "Engineering and knowledge tools are required." )
+
+    engineering_rounds = (8 if architecture == "single" else 5)
 
     engineering_graph = build_investigation_graph(
         llm=llm,
         tools=engineering_tools,
-        max_rounds=5,
-        max_tool_calls=12,
+        max_rounds=engineering_rounds,
+        max_tool_calls=(20 if architecture == "single" else 12),
     )
 
-    knowledge_graph = build_investigation_graph(
-        llm=llm,
-        tools=knowledge_tools,
-        max_rounds=3,
-        max_tool_calls=8,
-    )
+    knowledge_graph = None
 
+    if architecture == "multi":
+
+        knowledge_graph = build_investigation_graph(llm=llm, tools=knowledge_tools, max_rounds=3, max_tool_calls=8)
+
+
+    # In single agent mode, the supervisor skips the separate knowledge agent
     def supervisor_node(state: MultiAgentState):
 
         if state["engineering"] is None:
+
             return {"next_step": "engineering"}
 
-        if state["knowledge"] is None:
+        if (architecture == "multi" and state["knowledge"] is None):
+
             return {"next_step": "knowledge"}
 
         return {"next_step": "report"}
@@ -95,11 +113,17 @@ def build_multi_agent_graph(llm, tools, checkpointer=None):
             "recent_history": state.get("history", [])[-3:],
         }, indent=2, default=str)
 
+        prompt = (
+            ENGINEERING_SYSTEM_PROMPT
+            if architecture == "single"
+            else ENGINEERING_AGENT_PROMPT
+        )
+
         result = run_specialist(
             graph=engineering_graph,
-            prompt=(ENGINEERING_AGENT_PROMPT + MEMORY_CONTEXT_PROMPT),
+            prompt=prompt + MEMORY_CONTEXT_PROMPT,
             task=context,
-            max_rounds=5,
+            max_rounds=engineering_rounds,
         )
 
         return {"engineering": result}
@@ -128,13 +152,18 @@ def build_multi_agent_graph(llm, tools, checkpointer=None):
         engineering = state["engineering"]
         knowledge = state["knowledge"]
 
-        evidence = ( engineering["evidence"] + knowledge["evidence"] )
+        evidence = engineering["evidence"] + (knowledge["evidence"] if knowledge else [])
 
-        context = {
-            "engineering_summary": engineering["summary"],
-            "knowledge_summary": knowledge["summary"],
-            "recent_history": state.get("history", [])[-3:],
-        }
+        context = {"recent_history": state.get("history", [])[-3:]}
+
+        if architecture == "single":
+
+            context["agent_summary"] = engineering["summary"]
+
+        else:
+
+            context["engineering_summary"] = engineering["summary"]
+            context["knowledge_summary"] = knowledge["summary"]
 
         structured_report = generate_structured_report(
             llm=llm,

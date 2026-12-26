@@ -127,21 +127,47 @@ def generate_structured_report(llm, query: str, evidence, context=None):
     }
     # following will return validated 'InvestigationReport' objcet
     # then model_dump() will convert the pydantic object into dictionary so that it can be stored in LangGraph state and serialize as JSON
-    report = structured_llm.invoke([
+    messages = [
         SystemMessage(content=STRUCTURED_REPORT_PROMPT),
-        HumanMessage(content=json.dumps(payload, indent=2, default=str)),
-    ])
+        HumanMessage(content=json.dumps( payload, indent=2, default=str)),
+    ]
 
-    if not isinstance(report, InvestigationReport):
-        raise RuntimeError("Structured report generation failed.")
+    for attempt in range(1, 3):
 
-    validate_evidence_references(report, catalog)
+        report = structured_llm.invoke(messages)
 
-    return {
-        "query": query,
-        "report": report.model_dump(mode="json"),
-        "evidence": catalog,
-    }
+        if not isinstance(report, InvestigationReport):
+            raise RuntimeError("Structured report generation failed.")
+
+        try:
+            validate_evidence_references(report, catalog)
+            
+        # The correction step runs only when evidence reference validation fails. It never allows an invalid report to pass.
+        except ValueError as exc:
+
+            if attempt == 2:
+                raise RuntimeError(f"Report validation failed after one correction: {exc}") from exc
+
+            messages.append(
+                HumanMessage(content=json.dumps({"previous_report": report.model_dump( mode="json"),
+                    "validation_error": str(exc),
+                    "instruction": (
+                        "Correct using only the supplied evidence."
+                        "Remove unsupported claims or describe "
+                        "missing evidence in limitations. "
+                        "Do not invent references."
+                    ),
+                }))
+            )
+
+        else:
+
+            return {
+                "query": query,
+                "report": report.model_dump(mode="json"),
+                "evidence": catalog,
+                "report_generation_attempts": attempt,
+            }
 
 # generating a human readable report
 # markdown report is generated deterministically from the structured report, so don't need another LLM call to format it
