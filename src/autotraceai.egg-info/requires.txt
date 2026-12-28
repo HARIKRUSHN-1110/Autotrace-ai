@@ -1,0 +1,8 @@
+pandas
+asammdf<9,>=8
+chromadb<2,>=1.0
+langchain-core<2,>=1
+langchain-openai<2,>=1
+python-dotenv
+langgraph-checkpoint-sqlite
+pydantic<3,>=2
