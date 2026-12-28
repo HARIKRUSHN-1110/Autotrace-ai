@@ -19,8 +19,14 @@ import re
 import unicodedata
 
 # 1. Application configuration
+# because in railway backend service we need this /data/runs
+ROOT = Path(
+    os.getenv(
+        "AUTOTRACE_RUNS_DIR",
+        str(Path.home() / ".autotraceai" / "runs"),
+    )
+)
 
-ROOT = Path.home() / ".autotraceai" / "runs"
 ROOT.mkdir(parents=True, exist_ok=True)
 LOCK = Lock()
 
