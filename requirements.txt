@@ -4,3 +4,14 @@ pydantic
 python-dotenv
 pytest
 asammdf
+fastapi
+uvicorn
+python-multipart
+openpyxl
+pypdf
+chromadb
+langchain
+langchain-core
+langchain-openai
+langgraph
+langgraph-checkpoint-sqlite
