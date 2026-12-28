@@ -1,6 +1,7 @@
 import json
 import math
 import shutil
+import os
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -9,13 +10,13 @@ from fastapi import File, Form, HTTPException, UploadFile
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
-from dotenv import load_dotenv
+from dotenv import load_dotenv, dotenv_values
 from .main import app, compare_workbooks
 from .measurements import load_measurement
 from autotraceai.analysis.metrics import extract_aeb_metrics
 from autotraceai.analysis.diagnostics import load_diagnostic_events, correlate_aeb_diagnostics
 import re
-
+import unicodedata
 
 # 1. Application configuration
 
@@ -107,6 +108,26 @@ def store(folder, upload, name, extensions, mb):
     return path
 
 
+# Diagnostic correlation configuration
+# Values from .env are normally strings. This function converts them into floating-point numbers and rejects invalid settings
+settings = dotenv_values(Path(__file__).resolve().parents[1] / ".env")
+
+def read_window(name, default):
+
+    try:
+        value = float(os.getenv(name, settings.get(name, default)))
+
+    except (ValueError, TypeError):
+        raise ValueError(f"{name} must be a number.")
+
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"{name} must be finite and non-negative.")
+
+    return value
+
+DIAGNOSTIC_PRE_WINDOW = read_window("DIAGNOSTIC_PRE_WINDOW_S", "0.1")
+DIAGNOSTIC_POST_WINDOW = read_window("DIAGNOSTIC_POST_WINDOW_S", "0.1")
+
 # 4. Measurement analysis
 def inspect(folder, side, upload, log):
 
@@ -182,7 +203,7 @@ def inspect(folder, side, upload, log):
 
     if events is not None:
 
-        correlations = correlate_aeb_diagnostics(metrics, events)
+        correlate_aeb_diagnostics(metrics, events, pre_window=DIAGNOSTIC_PRE_WINDOW, post_window=DIAGNOSTIC_POST_WINDOW)
 
     return {
         "file": file.name,
@@ -193,6 +214,7 @@ def inspect(folder, side, upload, log):
         "warning": warning,
         "events": events,
         "correlations": correlations,
+        "diagnostic_windows": {"pre_window_s": DIAGNOSTIC_PRE_WINDOW, "post_window_s": DIAGNOSTIC_POST_WINDOW},
     }
 
 
@@ -221,6 +243,115 @@ def retriever(folder):
 
     return EngineeringRetriever(database)
 
+def retrieve_reference_pages(
+    folder: Path,
+    query: str,
+    top_k: int = 3,
+) -> list[dict]:
+
+    limit = max(1, min(top_k, 5))
+
+    pages = {
+        path.name: path.read_text(encoding="utf-8")
+        for path in sorted((folder / "pages").glob("*.md"))
+    }
+
+    if not query.strip() or not pages:
+        return []
+
+    # Normalize special Unicode characters in PDF text
+    def tokens(text):
+        return re.findall(
+            r"[a-z0-9]+",
+            unicodedata.normalize("NFKC", text).lower(),
+        )
+
+    stop_words = set(
+        "a an and are as at be by can do does for from how i in "
+        "is it of on or that the this to was what when where which "
+        "who with would our your according definition definitions "
+        "metric metrics document section compare explain implemented "
+        "uploaded calculations calculation methods event boundaries "
+        "differences".split()
+    )
+
+    terms = {
+        t for t in tokens(query)
+        if len(t) >= 3
+        and not t.isdigit()
+        and t not in stop_words
+    }
+
+    page_terms = {}
+    heading_terms = {}
+
+    for name, text in pages.items():
+
+        body = text.partition("\n")[2] or text
+
+        # Extract keywords and numbered section headings
+        headings = re.findall(r"(?m)^[ \t]*\d+(?:\.\d+)+[ \t]+([^\n]+)", body)
+
+        h = set()
+
+        for heading in headings:
+            words = tokens(heading)
+            h.update(words)
+
+            if len(words) >= 2:
+                h.add("".join(word[0] for word in words))
+
+        heading_terms[name] = h
+        page_terms[name] = set(tokens(body)) | h
+
+    weights = {}
+
+    for term in terms:
+
+        df = sum(
+            term in vocabulary
+            for vocabulary in page_terms.values()
+        )
+
+        # Give more importance to less frequently occurring technical terms using IDF weighting
+        weights[term] = math.log(1 + (len(pages) - df + 0.5) / (df + 0.5))
+
+    # Heading score multiplier : Prioritize sections explicitly titled Speed reduction or Time-to-Collision
+    def score(name):
+        return (
+            sum(weights[t] for t in terms & page_terms[name])
+            + 3 * sum(
+                weights[t] for t in terms & heading_terms[name]
+            )
+        )
+
+    ranked = sorted(pages, key=score, reverse=True)
+
+    lexical = [name for name in ranked if score(name) > 0]
+
+    vector_hits = jsonable_encoder(retriever(folder).retrieve(query, top_k=limit))
+
+    semantic = [
+        hit["source"]
+        for hit in vector_hits
+        if hit["source"] in pages
+    ]
+
+    order = lexical[:max(1, limit - 1)] + semantic + lexical
+
+    # Remove duplicate retrieved pages while preserving their ranking
+    selected = list(dict.fromkeys(order))[:limit]
+
+    # page level retrieval: Preserve mathematical definitions and surrounding explanations
+    return [
+        {
+            "chunk_id": Path(name).stem + "_page",
+            "source": name,
+            "content": pages[name][:12000],
+            "truncated": len(pages[name]) > 12000,
+        }
+        for name in selected
+    ]
 
 # 6. PDF text extraction
 def extract_pages(folder, documents):
@@ -446,10 +577,7 @@ def search(run_id: UUID, q: str):
 
         knowledge = retriever(folder)
 
-        return knowledge.retrieve(
-            q.strip(),
-            top_k=3,
-        )
+        return knowledge.retrieve_reference_pages(folder, q.strip(), top_k=3)
 
 # 11. AI question schema
 
@@ -625,21 +753,26 @@ def recording_tools(run, search):
 
 
     @tool
-    def correlate_diagnostics(
-        release: Literal["baseline", "candidate"]
-    ) -> str:
+    def correlate_diagnostics(release: Literal["baseline", "candidate"]) -> str:
 
-        """Return diagnostic events and their temporal correlations."""
+        """
+        Return the full recorded diagnostic log,
+        configured correlation windows and
+        temporally correlated AEB diagnostic events.
+
+        Events outside the correlation window may
+        still exist in the original diagnostic log.
+        """
 
         return evidence(
             release,
             [
                 "events",
                 "correlations",
+                "diagnostic_windows",
                 "warning"
             ]
         )
-
 
     @tool
     def compare_software_releases() -> str:
@@ -732,7 +865,7 @@ def ask(run_id: UUID, body: Question):
 
             if run["docs"]:
 
-                hits = retriever(folder).retrieve(query, top_k=max(1, min(top_k, 5)))
+                hits = retrieve_reference_pages(folder, query, top_k=top_k)
 
 
             return json.dumps(
@@ -787,11 +920,26 @@ def ask(run_id: UUID, body: Question):
                     retriever(folder)
                 )
 
+                # Both investigation modes now receive the diagnostic results calculated using the configured window. This avoids a situation where the dashboard uses 500 ms while the AI independently calculates correlations using the older 100 ms default.
+
+                shared_diagnostic_tool = next(
+                    t for t in recording_tools(run, search_engineering_knowledge)
+                    if t.name == "correlate_diagnostics"
+                )
+
+
                 tools = [
+
                     search_engineering_knowledge
                     if item.name == "search_engineering_knowledge"
+
+                    else shared_diagnostic_tool
+                    if item.name == "correlate_diagnostics"
+
                     else item
+
                     for item in tools
+
                 ]
 
                 prompt = query

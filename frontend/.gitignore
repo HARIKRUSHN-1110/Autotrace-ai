@@ -1,4 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Frontend
 node_modules/
 dist/
-.env*
+.vercel/
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.db
+
+# IDE
+.vscode/
 *.local

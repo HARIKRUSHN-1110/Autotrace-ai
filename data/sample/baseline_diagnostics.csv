@@ -1,0 +1,9 @@
+timestamp,ecu,event_code,severity,description
+0.01,ADAS,SYSTEM_READY,INFO,ADAS system initialized
+0.05,RADAR,RADAR_READY,INFO,Radar communication available
+0.10,ADAS,OBJECT_VALID,INFO,Target object tracking valid
+0.18,ADAS,COLLISION_WARNING,INFO,Forward collision warning generated
+0.20,ADAS,AEB_REQUEST,INFO,Emergency braking requested
+0.22,ESP,BRAKE_RESPONSE,INFO,Brake request acknowledged
+1.20,ADAS,AEB_RELEASE,INFO,Emergency braking released
+1.25,ADAS,SYSTEM_READY,INFO,System returned to monitoring

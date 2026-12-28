@@ -1,7 +1,14 @@
 timestamp,ecu,event_code,severity,description
-0.02,BCM,STATUS_INFO,INFO,Body controller initialized
-0.12,RADAR,RADAR_TIMEOUT,ERROR,Radar object message timeout
-0.16,ADAS,OBJECT_INVALID,WARNING,Object data marked invalid
-0.25,ESP,BRAKE_WARNING,WARNING,Brake response warning
-0.45,ADAS,SYSTEM_RECOVERY,INFO,ADAS system recovery
-0.80,HVAC,TEMP_WARNING,WARNING,Cabin temperature warning
+0.01,ADAS,SYSTEM_READY,INFO,ADAS system initialized
+0.05,RADAR,RADAR_READY,INFO,Radar communication available
+0.18,RADAR,RADAR_TIMEOUT,ERROR,Radar object message timeout
+0.22,ADAS,OBJECT_INVALID,WARNING,Target object tracking invalid
+0.28,ADAS,SENSOR_DATA_STALE,WARNING,Sensor measurement age exceeded
+0.34,RADAR,RADAR_RECOVERY,INFO,Radar communication restored
+0.36,ADAS,OBJECT_VALID,INFO,Target object tracking restored
+0.38,ADAS,COLLISION_WARNING,INFO,Forward collision warning generated
+0.40,ADAS,AEB_REQUEST,INFO,Emergency braking requested
+0.43,ESP,BRAKE_RESPONSE,INFO,Brake request acknowledged
+0.65,ESP,BRAKE_WARNING,WARNING,Brake response monitoring warning
+1.20,ADAS,AEB_RELEASE,INFO,Emergency braking released
+1.25,ADAS,SYSTEM_RECOVERY,INFO,System returned to monitoring

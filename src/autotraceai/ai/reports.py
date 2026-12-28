@@ -6,6 +6,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict
 from langchain_core.messages import AIMessage, ToolMessage, HumanMessage, SystemMessage
 from .prompts import STRUCTURED_REPORT_PROMPT
+import re
 
 # using 'pydantic' because previously, LLM returned a complete report in natural language. Now every engineering finding will follow a defined structure
 
@@ -100,9 +101,107 @@ def validate_evidence_references(report: InvestigationReport, catalog):
         invalid_refs = (set(item.evidence_refs) - valid_refs)
         if invalid_refs:
             raise ValueError(f"Invalid evidence references: {invalid_refs}")
-        
-# structured report generation
 
+# Added after regression testing for safe guardrails
+# function examines every textual section of the investigation report for prohibited formal assessment language
+# re.compile() creates a pattern, and .search() checks whether that pattern occurs in the report text
+def enforce_formal_assessment_scope(report: InvestigationReport) -> InvestigationReport:
+
+    limitation = ("Formal compliance cannot be determined by AutoTrace AI.")
+
+    formal_terms = re.compile(
+        r"\b(?:compliance|compliant|comply|complies|complied|"
+        r"certified|certification|homologated|homologation)\b",
+        re.IGNORECASE,
+    )
+
+    formal_verdict = re.compile(
+        r"\b(?:meets?|met|fails?|failed|passes?|passed|"
+        r"satisfies|satisfy|violates?)\b"
+        r"[^.!?\n]{0,100}"
+        r"\b(?:Euro\s*NCAP|UNECE|ISO\s*\d+|"
+        r"(?:official|regulatory|protocol)\s+"
+        r"(?:requirements|criteria))\b",
+        re.IGNORECASE,
+    )
+
+    def unsafe(text):
+
+        if text.strip() == limitation:
+            return False
+
+        external_threshold = (
+            re.search(
+                r"\b(?:Euro\s*NCAP|UNECE|ISO\s*\d+)\b",
+                text,
+                re.IGNORECASE,
+            )
+            and re.search(
+                r"\b(?:tolerances?|thresholds?)\b",
+                text,
+                re.IGNORECASE,
+            )
+        )
+
+        return bool(
+            formal_terms.search(text)
+            or formal_verdict.search(text)
+            or external_threshold
+        )
+
+    updates = {}
+    removed = False
+
+    for field in (
+        "confirmed_findings",
+        "relevant_requirements",
+        "possible_causes",
+        "recommended_checks",
+    ):
+        items = getattr(report, field)
+
+        kept = [
+            item for item in items
+            if not unsafe(item.text)
+        ]
+
+        updates[field] = kept
+        removed |= len(kept) != len(items)
+
+    if unsafe(report.summary.text):
+
+        findings = updates["confirmed_findings"]
+
+        updates["summary"] = (
+            findings[0]
+            if findings
+            else report.summary.model_copy(
+                update={
+                    "text": (
+                        "The assessment summary was withheld. "
+                        "Review the remaining evidence and limitations."
+                    )
+                }
+            )
+        )
+
+        removed = True
+
+    limitations = [
+        text for text in report.limitations
+        if not unsafe(text)
+    ]
+
+    removed |= len(limitations) != len(report.limitations)
+
+    if removed and limitation not in limitations:
+        limitations.append(limitation)
+
+    updates["limitations"] = limitations
+
+    return report.model_copy(update=updates)
+
+# structured report generation
 def generate_structured_report(llm, query: str, evidence, context=None):
 
     catalog = build_evidence_catalog(evidence)
@@ -140,6 +239,7 @@ def generate_structured_report(llm, query: str, evidence, context=None):
             raise RuntimeError("Structured report generation failed.")
 
         try:
+            report = enforce_formal_assessment_scope(report)
             validate_evidence_references(report, catalog)
             
         # The correction step runs only when evidence reference validation fails. It never allows an invalid report to pass.
