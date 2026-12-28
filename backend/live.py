@@ -20,6 +20,7 @@ import unicodedata
 import secrets
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 
 
 # Middleware checks requests before they reach engineering or AI functions
@@ -56,6 +57,25 @@ async def protect_demo_access(request: Request, call_next):
 def verify_demo_access():
     return {"authorized": True}
 
+
+# CORS configuration
+#  because frontend and backend have different web addresses. CORS allows the approved frontend to communicate with FastAPI
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "AUTOTRACE_ALLOWED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # 1. Application configuration
 # because in railway backend service we need this /data/runs

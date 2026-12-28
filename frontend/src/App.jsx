@@ -4,6 +4,7 @@ import DemoApp from './DemoApp'
 import ExcelComparison from './ExcelComparison'
 import { download } from './demo'
 import { ArrowLeft, PanelLeft, MessageSquare, Plus, X } from 'lucide-react'
+import { apiFetch } from "./AccessGate.jsx";
 
 // ==========================================
 // 1. Backend communication
@@ -26,10 +27,7 @@ async function api(path, body) {
           body: JSON.stringify(body),
         }
 
-  const response = await fetch(
-    '/api/' + path,
-    options,
-  )
+  const response = await apiFetch("/api/" + path, options)
 
   const data = await response
     .json()
@@ -2046,7 +2044,7 @@ function ChatActions({ item, remember }) {
 
       if (remove) {
 
-        const response = await fetch(
+        const response = await apiFetch(
 
           '/api/runs/' +
 

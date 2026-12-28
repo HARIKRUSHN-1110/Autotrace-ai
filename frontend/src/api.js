@@ -1,4 +1,5 @@
 // The browser sets the multipart boundary. Leave Content-Type unset.
+import { apiFetch } from "./AccessGate.jsx";
 export async function compareExcel(files, signal) {
   const form = new FormData()
   for (const key of ['baseline_results', 'candidate_results']) {
@@ -7,7 +8,7 @@ export async function compareExcel(files, signal) {
   const offline = 'Cannot reach FastAPI. Start the backend on port 8000 and restart Vite.'
   let response
   try {
-    response = await fetch('/api/releases/compare', { method: 'POST', body: form, signal })
+    response = await apiFetch('/api/releases/compare', { method: 'POST', body: form, signal })
   } catch (error) {
     if (signal.aborted) throw error
     throw new Error(offline)
@@ -39,7 +40,7 @@ export async function previewMeasurements(files, signal) {
     )
   }
 
-  const response = await fetch('/api/measurements/preview', {
+  const response = await apiFetch('/api/measurements/preview', {
     method: 'POST',
     body: form,
     signal,
