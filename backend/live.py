@@ -17,6 +17,45 @@ from autotraceai.analysis.metrics import extract_aeb_metrics
 from autotraceai.analysis.diagnostics import load_diagnostic_events, correlate_aeb_diagnostics
 import re
 import unicodedata
+import secrets
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+
+# Middleware checks requests before they reach engineering or AI functions
+DEMO_TOKEN = os.getenv("AUTOTRACE_DEMO_TOKEN", "").strip()
+
+if os.getenv("RAILWAY_ENVIRONMENT_ID") and len(DEMO_TOKEN) < 32:
+    raise RuntimeError("A secure AUTOTRACE_DEMO_TOKEN is required.")
+
+@app.middleware("http")
+async def protect_demo_access(request: Request, call_next):
+
+    if (
+        request.method == "OPTIONS"
+        or request.url.path == "/api/health"
+        or not DEMO_TOKEN
+    ):
+        return await call_next(request)
+
+    supplied_token = request.headers.get("X-AutoTrace-Token", "")
+
+    if not secrets.compare_digest(
+        supplied_token.encode("utf-8"),
+        DEMO_TOKEN.encode("utf-8"),
+    ):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Invalid or missing access code."},
+        )
+
+    return await call_next(request)
+
+
+@app.get("/api/access")
+def verify_demo_access():
+    return {"authorized": True}
+
 
 # 1. Application configuration
 # because in railway backend service we need this /data/runs
