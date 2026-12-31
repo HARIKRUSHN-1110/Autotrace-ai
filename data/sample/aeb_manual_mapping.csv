@@ -1,0 +1,8 @@
+Timestamp(ms),ActualVehicleSpeed,relative_distance[m],TimeToCollision(ms),AEBState
+0,10,16,1600,OFF
+100,10,15,1500,OFF
+200,10,14,1400,ON
+300,9.5,13.025,1370,ON
+400,9,12.1,1344,ON
+500,8.5,11.225,1321,ON
+600,8,10.4,1300,OFF

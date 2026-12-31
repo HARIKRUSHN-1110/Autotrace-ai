@@ -79,7 +79,7 @@ def is_usable_numeric_value(
 #   MetricValue	                  -   Store the result, unit and provenance
 
 def extract_value_at_timestamp(
-    signal: Signal,
+    signal: Signal | None,
     timestamp: float | None,
     threshold: SignalThreshold,
     max_interpolation_gap: float = 0.03,
@@ -98,7 +98,7 @@ def extract_value_at_timestamp(
         provenance="unavailable",
     )
 
-    if timestamp is None or not signal.timestamps:
+    if (signal is None or timestamp is None or not signal.timestamps):
         return unavailable
 
     index = bisect_left(signal.timestamps, timestamp)
@@ -168,12 +168,15 @@ def extract_value_at_timestamp(
 # uses only original measurements for minimum TTC because want to report the lowest actually observed, usable TTC during the recorded event window.
 # If some TTC measurements are missing, the actual minimum could have been lower than the minimum we observed. Therefore, also return the number of recorded and usable TTC samples. These counts do not measure temporal coverage or account for missing timestamps.
 def extract_minimum_ttc(
-    signal: Signal,
+    signal: Signal | None,
     start_timestamp: float,
     end_timestamp: float,
     threshold: SignalThreshold,
 ) -> tuple[MetricValue, float | None, int, int]:
 
+    if signal is None:
+        return (MetricValue(None, threshold.unit, "unavailable"), None, 0, 0)
+    
     candidates = []
     sample_count = 0
 
@@ -221,9 +224,13 @@ def extract_aeb_metrics(
 ) -> list[AEBMetrics]:
 
     # Step 1: Retrieve relevant signals
-    aeb = dataset.get_signal("aeb_state")
-    speed = dataset.get_signal("vehicle_speed")
-    ttc = dataset.get_signal("ttc")
+    # Unlike get_signal(), the dictionary's .get() method returns None when a key does not exist instead of raising KeyError
+    aeb = dataset.signals.get("aeb_state")
+    speed = dataset.signals.get("vehicle_speed")
+    ttc = dataset.signals.get("ttc")
+
+    if aeb is None:
+        return []
 
     speed_threshold = AEB_SIGNAL_THRESHOLDS["vehicle_speed"]
     ttc_threshold = AEB_SIGNAL_THRESHOLDS["ttc"]
@@ -231,7 +238,7 @@ def extract_aeb_metrics(
     # Check available unit metadata
     for signal, expected_unit in [(speed, "km/h"), (ttc, "s")]:
 
-        if signal.unit and signal.unit != expected_unit:
+        if (signal is not None and signal.unit and signal.unit != expected_unit):
 
             raise ValueError(f"Signal '{signal.name}' must use '{expected_unit}', got '{signal.unit}'.")
 

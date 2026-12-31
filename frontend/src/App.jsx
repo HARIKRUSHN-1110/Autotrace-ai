@@ -79,10 +79,12 @@ function Chart({ run, side, record }) {
 
   const node = useRef(null)
 
-  const { count, unit } = record.signals[name]
+  const {count = 0, unit = ''} = record.signals[name] ?? {}
 
 
   useEffect(() => {
+
+    if (!count || !name) return
 
     const box = node.current
 
@@ -219,12 +221,53 @@ function Chart({ run, side, record }) {
 
       <p className="note break-all">
 
-        {record.name} · {record.duration} s ·{' '}
+        {record.name} · {record.duration == null ? 'Duration unavailable' : record.duration + ' s'}
 
         {Object.keys(record.signals).length} signals
 
       </p>
 
+      {record.signal_coverage && (
+
+        <details className="my-4">
+
+          <summary className="cursor-pointer">
+            Engineering signal availability
+          </summary>
+
+          {Object.entries(record.signal_coverage).map(
+            ([name, item]) => (
+
+              <div key={name} className="py-2">
+
+                <strong>
+                  {name.replaceAll('_', ' ')}
+                </strong>
+
+                <small>
+
+                  {item.status === 'available'
+                    ? `${item.source} → ${name}`
+                    : `Unavailable: ${item.reason}`}
+
+                </small>
+
+              </div>
+
+            )
+          )}
+
+        </details>
+
+      )}
+
+      {!count && (
+        <p className="note">
+          No plottable channels were loaded.
+          Check signal mapping or whether the recording
+          contains raw CAN messages requiring DBC decoding.
+        </p>
+      )}
 
       {/* Signal selection */}
 
@@ -484,7 +527,8 @@ function Picker({
   title,
   formats,
   hint,
-  multiple = false
+  multiple = false, 
+  onFile
 }) {
 
   const [file, setFile] = useState('')
@@ -495,6 +539,7 @@ function Picker({
     input.current.value = ''
 
     setFile('')
+    onFile?.(null)
 
     input.current.dispatchEvent(
       new Event('change', { bubbles: true })
@@ -549,14 +594,16 @@ function Picker({
             .join(',')
           }
 
-          onChange={e =>
+          onChange={e => {
             setFile(
               Array.from(
                 e.target.files,
                 f => f.name
               ).join(', ')
             )
-          }
+            onFile?.(e.target.files[0] || null)
+          }}
+
         />
 
       </div>
@@ -565,6 +612,213 @@ function Picker({
   )
 }
 
+
+function SignalMapping({ side, file }) {
+
+  const [catalog, setCatalog] = useState(null)
+  const [config, setConfig] = useState({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const fields = [
+    ['vehicle_speed', 'Vehicle speed', ['km/h', 'm/s', 'mph']],
+    ['relative_distance', 'Relative distance', ['m', 'cm', 'mm', 'km']],
+    ['ttc', 'Time-to-collision', ['s', 'ms', 'us']],
+    ['aeb_state', 'AEB activation state', []],
+    ['preview', 'Additional visualization channel', []],
+  ]
+
+  if (catalog?.format === '.csv') {
+    fields.unshift(
+      ['timestamp', 'Timestamp', ['s', 'ms', 'us', 'ns']]
+    )
+  }
+
+  async function inspectChannels() {
+
+    if (!file || busy) return
+
+    setBusy(true)
+    setError('')
+
+    try {
+
+      const data = new FormData()
+      data.append('measurement', file)
+
+      setCatalog(
+        await api('measurements/channels', data)
+      )
+
+    } catch (e) {
+
+      setError(e.message)
+
+    } finally {
+
+      setBusy(false)
+
+    }
+  }
+
+  function change(target, rule) {
+
+    setConfig(previous => ({
+      ...previous,
+      [target]: rule,
+    }))
+
+  }
+
+  if (!file) return null
+
+  return (
+
+    <details className="mt-4" data-signal-mapping>
+
+      <summary className="cursor-pointer">
+        Signal mapping and units
+      </summary>
+
+      <small>
+        Recognized names are mapped automatically.
+        Inspect channels to override the selection.
+      </small>
+
+      <input
+        type="hidden"
+        name={side + '_mapping'}
+        value={JSON.stringify(config)}
+      />
+
+      <button
+        type="button"
+        className="secondary mt-3"
+        disabled={busy}
+        onClick={inspectChannels}
+      >
+        {busy ? 'Inspecting…' : 'Inspect available channels'}
+      </button>
+
+      {error && <p role="alert">{error}</p>}
+
+      {catalog && (
+
+        <div className="grid gap-3 mt-4">
+
+          <small>
+            {catalog.total} channel names discovered.
+            {catalog.truncated &&
+              ' Showing the first 1000 names.'}
+          </small>
+
+          {fields.map(([target, label, units]) => (
+
+            <div key={target}>
+
+              <label>
+                {label}
+              </label>
+
+              <select
+                aria-label={side + ' ' + label}
+                value={config[target]?.source || ''}
+                onChange={e => {
+
+                  const source = e.target.value
+
+                  change(
+                    target,
+                    source ? { source } : {}
+                  )
+
+                }}
+              >
+
+                <option value="">
+                  {target === 'preview'
+                    ? 'None'
+                    : 'Automatic identification'}
+                </option>
+
+                {catalog.channels.map(name => (
+
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+
+                ))}
+
+              </select>
+
+              {units.length > 0 && (
+
+                <select
+                  aria-label={side + ' ' + label + ' unit'}
+                  value={config[target]?.unit || ''}
+                  onChange={e =>
+                    change(target, {
+                      ...config[target],
+                      unit: e.target.value,
+                    })
+                  }
+                >
+
+                  <option value="">
+                    Use recorded unit
+                  </option>
+
+                  {units.map(unit => (
+                    <option key={unit} value={unit}>
+                      {unit}
+                    </option>
+                  ))}
+
+                </select>
+
+              )}
+
+              {target === 'aeb_state' && (
+
+                <select
+                  aria-label={side + ' AEB state encoding'}
+                  defaultValue=""
+                  key={config[target]?.source || 'auto'}
+                  onChange={e =>
+                    change(target, {
+                      ...config[target],
+                      states: e.target.value === 'binary'
+                        ? {
+                            '0': 'OFF',
+                            '1': 'ON',
+                            '0.0': 'OFF',
+                            '1.0': 'ON',
+                          }
+                        : {},
+                    })
+                  }
+                >
+                  <option value="">Text: OFF / ON</option>
+                  <option value="binary">
+                    Confirmed encoding: 0 = OFF, 1 = ON
+                  </option>
+                </select>
+
+              )}
+
+            </div>
+
+          ))}
+
+        </div>
+
+      )}
+
+    </details>
+
+  )
+
+}
 
 // ==========================================
 // 2. New investigation component
@@ -582,12 +836,17 @@ function NewRun({ onOpen, demo }) {
 
   const form = useRef(null)
 
+  const [recordings, setRecordings] = useState({})
 
   function changed(e) {
 
     fail('')
 
     const fields = form.current.elements
+
+    if (e.target.closest('[data-signal-mapping]')) {
+      fields.confirmed.checked = false
+    }
 
     if (e.target.name === 'test_id') {
       fields.confirmed.checked = false
@@ -771,8 +1030,25 @@ function NewRun({ onOpen, demo }) {
                     'Vehicle speed, braking and other ' +
                     'measured signals over time.'
                   }
+                  onFile={file => {
+                  setRecordings(previous => ({
+                    ...previous,
+                    [side]: {
+                      file,
+                      version: (previous[side]?.version || 0) + 1,
+                    },
+                  }))
+
+                  form.current.elements.confirmed.checked = false
+
+                }}
                 />
 
+                <SignalMapping
+                  key={side + ':' + (recordings[side]?.version || 0)}
+                  side={side}
+                  file={recordings[side]?.file}
+                />
 
                 <Picker
                   name={side + '_results'}
@@ -1689,7 +1965,7 @@ function Workspace({ run, update }) {
 
               <Chart
 
-                key={side}
+                key={run.id + ':' + side}
 
                 run={run}
 

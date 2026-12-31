@@ -21,6 +21,9 @@ import secrets
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from tempfile import TemporaryDirectory
+
+from autotraceai.measurement.dataset import discover_channels, load_mapped_measurement
 
 
 # Middleware checks requests before they reach engineering or AI functions
@@ -194,22 +197,25 @@ DIAGNOSTIC_PRE_WINDOW = read_window("DIAGNOSTIC_PRE_WINDOW_S", "0.1")
 DIAGNOSTIC_POST_WINDOW = read_window("DIAGNOSTIC_POST_WINDOW_S", "0.1")
 
 # 4. Measurement analysis
-def inspect(folder, side, upload, log):
+# no longer reject an entire recording simply because no suitable AEB signals were identified
+def inspect(folder, side, upload, log, mapping=None):
 
     file = store(folder, upload, side, {".csv", ".mdf", ".mf4"}, 50)
 
-    dataset = load_measurement(file)
+    mapping = mapping or {}
+
+    dataset, display, coverage, channels = (
+        load_mapped_measurement(file, mapping)
+    )
 
     info = {}
 
-    for name in dataset.signal_names:
-
-        signal = dataset.get_signal(name)
+    for name, signal in display.items():
 
         timestamps = signal.timestamps
 
         if (
-            not len(timestamps)
+            not timestamps
             or len(timestamps) != len(signal.values)
             or not all(
                 math.isfinite(float(t))
@@ -225,23 +231,25 @@ def inspect(folder, side, upload, log):
         ):
             raise ValueError(f"{side}: check timestamps for {name}.")
 
-        info[name] = {
-            "count": len(timestamps),
-            "unit": getattr(signal, "unit", None) or "",
-        }
+        info[name] = {"count": len(timestamps), "unit": signal.unit or ""}
 
-    if not info:
-        raise ValueError(f"No signals in {side}.")
+    duration = None
 
-    # Load optional diagnostic recording
+    if display:
 
+        duration = (
+            max(s.timestamps[-1] for s in display.values())
+            - min(s.timestamps[0] for s in display.values())
+        )
+
+    # Diagnostic recording
     events = None
 
     if log:
 
-        path = store(folder, log, side + "_events", {".csv"}, 5)
+        log_path = store(folder, log, side + "_events", {".csv"}, 5)
 
-        events = load_diagnostic_events(path)
+        events = load_diagnostic_events(log_path)
 
         if any(
             not math.isfinite(event.timestamp)
@@ -249,8 +257,7 @@ def inspect(folder, side, upload, log):
         ):
             raise ValueError("Invalid diagnostic timestamp.")
 
-    # Extract actual engineering metrics
-
+    # Engineering metrics
     metrics = []
     warning = ""
 
@@ -258,28 +265,51 @@ def inspect(folder, side, upload, log):
 
         metrics = extract_aeb_metrics(dataset)
 
+        if not metrics:
+
+            warning = ("No AEB event could be extracted. Check signal availability and recording coverage. This does not establish a pass or fail verdict.")
+
+        elif any(
+            name not in dataset.signals
+            for name in ("vehicle_speed", "ttc")
+        ):
+
+            warning = ("Some AEB metrics are unavailable. See signal mapping coverage.")
+
     except (ValueError, KeyError, TypeError) as exc:
 
         warning = f"Metrics unavailable: {exc}"
 
-    # Correlate diagnostic events
-
+    # Preserve actual diagnostic correlations
     correlations = []
 
     if events is not None:
 
-        correlate_aeb_diagnostics(metrics, events, pre_window=DIAGNOSTIC_PRE_WINDOW, post_window=DIAGNOSTIC_POST_WINDOW)
+        correlations = correlate_aeb_diagnostics(
+            metrics,
+            events,
+            pre_window=DIAGNOSTIC_PRE_WINDOW,
+            post_window=DIAGNOSTIC_POST_WINDOW,
+        )
 
     return {
         "file": file.name,
         "name": upload.filename,
-        "duration": float(dataset.duration),
+        "duration": duration,
+        "duration_scope": "loaded channel span",
         "signals": info,
+        "recorded_channels": channels[:1000],
+        "channel_count": len(channels),
+        "mapping": mapping,
+        "signal_coverage": coverage,
         "metrics": metrics,
         "warning": warning,
         "events": events,
         "correlations": correlations,
-        "diagnostic_windows": {"pre_window_s": DIAGNOSTIC_PRE_WINDOW, "post_window_s": DIAGNOSTIC_POST_WINDOW},
+        "diagnostic_windows": {
+            "pre_window_s": DIAGNOSTIC_PRE_WINDOW,
+            "post_window_s": DIAGNOSTIC_POST_WINDOW,
+        },
     }
 
 
@@ -474,6 +504,72 @@ def extract_pages(folder, documents):
 
     return sources
 
+# The frontend can inspect the selected file and populate signal selection dropdowns before starting the investigation
+@app.post("/api/measurements/channels")
+def measurement_channels(measurement: UploadFile):
+
+    with TemporaryDirectory() as directory:
+
+        path = store(Path(directory), measurement, "recording", {".csv", ".mdf", ".mf4"}, 50)
+
+        try:
+
+            channels = discover_channels(path)
+
+            return {
+                "format": path.suffix.lower(),
+                "channels": channels[:1000],
+                "total": len(channels),
+                "truncated": len(channels) > 1000,
+            }
+
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+# This validates the configuration received from React before it reaches the measurement engine        
+def parse_mapping(text):
+
+    try:
+
+        if len(text) > 16000:
+            raise ValueError("Mapping configuration is too large.")
+
+        mapping = json.loads(text)
+
+        allowed = {"timestamp", "vehicle_speed", "relative_distance", "ttc", "aeb_state", "preview"}
+
+        if not isinstance(mapping, dict):
+            raise ValueError("Mapping must be an object.")
+
+        for target, rule in mapping.items():
+
+            if target not in allowed:
+                raise ValueError(f"Unknown mapping target: {target}")
+
+            if not isinstance(rule, dict):
+                raise ValueError("Invalid signal mapping.")
+
+            for field, value in rule.items():
+
+                if field in {"source", "unit"}:
+                    if not isinstance(value, str):
+                        raise ValueError("Invalid signal or unit.")
+
+                elif field == "states" and target == "aeb_state":
+                    if not isinstance(value, dict) or not all(
+                        isinstance(k, str) and v in ("OFF", "ON")
+                        for k, v in value.items()
+                    ):
+                        raise ValueError("Invalid AEB state mapping.")
+
+                else:
+                    raise ValueError(f"Unknown mapping field: {field}")
+
+        return mapping
+
+    except (ValueError, TypeError) as exc:
+
+        raise HTTPException(status_code=422, detail=f"Invalid mapping configuration: {exc}") from exc        
 
 # 7. Create investigation endpoint
 @app.post("/api/runs")
@@ -488,7 +584,8 @@ def create_run(
     documents: list[UploadFile] = File(default=[]),
     confirmed: bool = Form(False),
     test_id: str = Form(""),
-
+    baseline_mapping: str = Form("{}"),
+    candidate_mapping: str = Form("{}"),
     architecture: Literal["single", "multi"] = Form("single"),
 
 ):
@@ -534,6 +631,10 @@ def create_run(
 
         test.update(baseline_version=pair["baseline_version"], candidate_version=pair["candidate_version"])
 
+    mappings = {
+    "baseline": parse_mapping(baseline_mapping),
+    "candidate": parse_mapping(candidate_mapping),
+    }
 
     # Create unique investigation directory
     folder = ROOT / str(uuid4())
@@ -550,9 +651,10 @@ def create_run(
 
             if log and not file:
                 raise ValueError(f"Missing {side} recording for the diagnostic log.")
-
+            
+            # Now each software release can have different signal names and units
             if file:
-                records[side] = inspect(folder, side, file, log)
+                records[side] = inspect(folder, side, file, log, mapping=mappings[side])
 
         data = {
             "id": folder.name,
@@ -595,6 +697,19 @@ def resume(run_id: UUID):
 
     return read(run_id)[1]
 
+def reload_record(folder, record):
+
+    path = folder / record["file"]
+
+    # Older saved investigations
+    if "mapping" not in record:
+        dataset = load_measurement(path)
+
+        return dataset, dataset.signals
+
+    dataset, display, _, _ = load_mapped_measurement(path, record["mapping"])
+
+    return dataset, display
 # 9. Signal visualization endpoint
 @app.get("/api/runs/{run_id}/trace")
 def trace(run_id: UUID, side: Literal["baseline", "candidate"], name: str, offset: int = 0):
@@ -612,11 +727,14 @@ def trace(run_id: UUID, side: Literal["baseline", "candidate"], name: str, offse
 
     if not (0 <= offset < record["signals"][name]["count"]):
 
-        raise HTTPException(status_code=422, detail="Invalid sample offset.",)
+        raise HTTPException(status_code=422, detail="Invalid sample offset.")
 
-    dataset = load_measurement( folder / record["file"] )
+    # This is necessary because the visualization must use the same normalized signal and unit that were used during engineering analysis
+    dataset, display = reload_record(folder, record)
 
-    signal = dataset.get_signal(name)
+    if name not in display:
+        raise HTTPException(status_code=404, detail="Signal is unavailable.")
+    signal = display[name]
 
     end = offset + 5000
 
@@ -785,20 +903,11 @@ def recording_tools(run, search):
 
 
     @tool
-    def analyze_measurement(
-        release: Literal["baseline", "candidate"]
-    ) -> str:
+    def analyze_measurement(release: Literal["baseline", "candidate"]) -> str:
 
         """Return recorded duration, signals, sample counts and units."""
 
-        return evidence(
-            release,
-            [
-                "duration",
-                "signals",
-                "warning"
-            ]
-        )
+        return evidence(release, ["metrics", "signal_coverage", "warning"])
 
 
     @tool
@@ -967,16 +1076,17 @@ def ask(run_id: UUID, body: Question):
 
                     log = folder / (side + "_events.csv")
 
+                    dataset, _ = reload_record(folder, records[side])
 
                     return InvestigationRun(
 
-                        dataset=load_measurement(path),
+                        dataset=dataset,
                         test_id=test["test_id"],
                         scenario_id=test[ side + "_scenario" ],
                         software_version=test[ side + "_version" ],
                         configuration_id=test[ side + "_configuration" ],
                         verdict=TestVerdict( test[side + "_verdict"] ),
-                        diagnostics=( load_diagnostic_events(log) if log.exists() else None )
+                        diagnostics=(load_diagnostic_events(log) if log.exists() else None)
                     )
 
                 tools = build_engineering_tools(
@@ -986,26 +1096,14 @@ def ask(run_id: UUID, body: Question):
                 )
 
                 # Both investigation modes now receive the diagnostic results calculated using the configured window. This avoids a situation where the dashboard uses 500 ms while the AI independently calculates correlations using the older 100 ms default.
+                # This makes both investigation architectures use the same recorded measurement and metric evidence, while preserving the original regression comparison tool
+                shared_tools = {
+                    item.name: item
+                    for item in recording_tools(run, search_engineering_knowledge)
+                        if item.name != "compare_software_releases"
+                }
 
-                shared_diagnostic_tool = next(
-                    t for t in recording_tools(run, search_engineering_knowledge)
-                    if t.name == "correlate_diagnostics"
-                )
-
-
-                tools = [
-
-                    search_engineering_knowledge
-                    if item.name == "search_engineering_knowledge"
-
-                    else shared_diagnostic_tool
-                    if item.name == "correlate_diagnostics"
-
-                    else item
-
-                    for item in tools
-
-                ]
+                tools = [shared_tools.get(item.name, item) for item in tools]
 
                 prompt = query
 
@@ -1028,8 +1126,50 @@ def ask(run_id: UUID, body: Question):
                     + query
                 )
 
+                prompt = (
+                "Use signal mapping coverage as engineering evidence. "
+                "An available signal does not guarantee a valid metric. "
+                "Never infer unavailable signal values or unknown units. "
+                "Signals labelled recorded: are original visualization "
+                "channels, not necessarily normalized engineering signals. "
+                "Missing AEB evidence does not establish that AEB failed "
+                "or that no AEB activation occurred. "
+                "Distinguish unavailable metrics from zero values. "
+                "Recording duration may describe only loaded channels."
+                "Our metric engine uses recorded TTC values. "
+                "It does not independently calculate TTC from "
+                "distance and relative velocity. "
+                "Missing signals do not establish sensor failure "
+                "or signal filtering. "
+                "Do not claim absence of diagnostic faults when "
+                "diagnostic evidence was not supplied or inspected. "
+                "Distinguish explicitly configured units from "
+                "original recording metadata.\n"
+                + prompt
+            )
+
             # Determine expected tool coverage
             expected = expected_tools(query=query, records=records, paired=paired, has_docs=bool(run["docs"]))
+            
+            if expected:
+
+                required_calls = ", ".join(
+                    f"{tool} (release={side})" if side else tool
+                    for tool, side in expected
+                )
+
+                prompt = (
+                    "Before generating the investigation report, "
+                    "execute all of the following required tools "
+                    "during the current investigation turn: "
+                    + required_calls
+                    + ". Do not rely solely on previous conversation "
+                    "history as engineering evidence. "
+                    "Use the returned tool results to support findings. "
+                    "If a tool reports unavailable evidence, "
+                    "explain that limitation.\n\n"
+                    + prompt
+                )
 
             # ----------------------------------
             # Run existing LangGraph agent

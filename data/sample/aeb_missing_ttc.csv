@@ -1,0 +1,8 @@
+Timestamp(ms),Vehicle Speed[m/s],relative_distance[m],AEBState
+0,10,16,OFF
+100,10,15,OFF
+200,10,14,ON
+300,9.5,13.025,ON
+400,9,12.1,ON
+500,8.5,11.225,ON
+600,8,10.4,OFF
