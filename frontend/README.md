@@ -1,58 +1,331 @@
-# AutoTrace AI frontend
+# AutoTrace AI
 
-This folder includes all original React source files and the Step 1 Excel comparison changes. The synthetic demo runs independently. Live Excel comparison uses the separate Python backend on port 8000.
+### Agentic AI for Automotive Software Regression Analysis
 
-## Start in VS Code on Windows
+AutoTrace AI is an AI-powered engineering investigation
+platform designed to support automotive software validation,
+ADAS testing, and post-test failure analysis.
 
-1. Stop Vite with Ctrl+C. Rename your current frontend folder to frontend-backup to preserve edits. Extract this ZIP in a temporary location. Place the single frontend folder directly beside backend and src in your project root. Check that frontend/src/main.jsx and frontend/package.json exist. Avoid an extra frontend folder inside frontend.
-2. Open a terminal in the project root. Use Node.js 22.12 or newer on the 22 line, or Node.js 24 LTS. The Python virtual environment can stay active.
-3. Run these commands.
+The system combines deterministic engineering algorithms,
+automotive measurement processing, retrieval-augmented
+generation (RAG), and LangGraph-based agent orchestration
+to investigate software regressions and generate
+evidence-grounded engineering reports.
 
-```powershell
+[Live Application](https://autotrace-ai-beta.vercel.app/)
+
+## Problem Statement
+
+Automotive software testing generates large volumes of
+measurement recordings, diagnostic logs, test results,
+and technical documentation.
+
+When a new software release introduces a regression,
+engineers must manually:
+
+- Compare baseline and candidate software releases.
+- Analyze recorded vehicle signals.
+- Investigate diagnostic events.
+- Extract engineering performance metrics.
+- Review technical requirements.
+- Identify possible root causes.
+
+AutoTrace AI assists engineers by bringing these
+activities together into a unified investigation workflow.
+
+The initial use case focuses on Automatic Emergency
+Braking (AEB) software validation.
+
+## Core Capabilities
+
+### Automotive Measurement Processing
+
+- CSV, MDF and MF4 measurement support
+- Timestamp validation
+- Sampling frequency and jitter analysis
+- Missing sample detection
+- Signal synchronization and interpolation
+- Physical plausibility validation
+- Rate-of-change validation
+- Noise and spike detection
+- Configurable signal mapping
+- Engineering unit conversion
+- Graceful handling of unavailable signals
+
+### Engineering Intelligence
+
+- Baseline and candidate software comparison
+- Excel-based test result analysis
+- Software regression detection
+- AEB event detection
+- Activation and deactivation timing
+- Minimum time-to-collision (TTC)
+- Vehicle speed reduction
+- Average acceleration
+- Configurable diagnostic event correlation
+- Engineering metric provenance tracking
+
+### Agentic AI
+
+- LangGraph-based investigation workflow
+- LLM tool calling
+- Single-agent investigation
+- Specialized engineering and knowledge agents
+- Shared investigation state
+- Session management and conversation memory
+- Retrieval-augmented generation
+- Evidence-grounded structured reports
+- Evidence reference validation
+- Agent architecture benchmarking
+
+## System Architecture
+
+```mermaid
+flowchart TD
+    A["Testing Engineer"] --> B["React Frontend"]
+    B --> C["FastAPI Backend"]
+
+    C --> D["Measurement Processing"]
+    C --> E["Engineering Intelligence"]
+    C --> F["Knowledge Base"]
+
+    D --> E
+
+    F --> G["Document Chunking and Embeddings"]
+    G --> H["ChromaDB Vector Store"]
+
+    C --> I["LangGraph Investigation"]
+    I --> J["LLM Tool Calling"]
+    J --> D
+    J --> E
+    J --> H
+
+    I --> K["Investigation State and Memory"]
+    I --> L["Structured Report Generation"]
+    L --> M["Evidence Validation"]
+    M --> B
+```
+
+## Investigation Workflow
+
+```mermaid
+flowchart TD
+    A["Upload Measurement Files"] --> B["Discover and Map Signals"]
+    B --> C["Validate and Normalize Signals"]
+    C --> D["Extract Engineering Metrics"]
+    D --> E["Compare Releases and Correlate Diagnostics"]
+    E --> F["AI Investigation"]
+    G["Knowledge Retrieval"] --> F
+    F --> H["Validate Evidence References"]
+    H --> I["Structured Investigation Report"]
+```
+
+The AI agent can invoke engineering tools on demand,
+depending on the user's investigation query and available
+evidence. Not every investigation requires all processing
+or comparison steps.
+
+## Supported Input Formats
+
+| Format | Purpose |
+|---|---|
+| CSV | Automotive measurement signals |
+| MDF / MF4 | Automotive measurement recordings |
+| XLSX | Software test results |
+| CSV | Diagnostic event logs |
+| PDF | Requirements and reference documents |
+
+Recorded signal names can be mapped to normalized
+engineering signals, with configurable unit conversion.
+
+Unavailable signals are explicitly identified rather than
+replaced with fabricated measurement values.
+
+## Agent Architecture
+
+AutoTrace AI implements two investigation architectures.
+
+### Single-Agent Architecture (Default)
+
+One agent accesses engineering and knowledge retrieval
+tools to investigate the user's query.
+
+### Multi-Agent Architecture (Optional)
+
+Specialized engineering and knowledge agents perform
+separate investigation tasks using shared state.
+
+A reporting component combines their findings into
+a structured investigation report.
+
+```mermaid
+flowchart TD
+    A["User Investigation Query"] --> B{"Selected Architecture"}
+
+    B --> C["Single Agent"]
+    C --> D["Engineering and Knowledge Tools"]
+
+    B --> E["Engineering Agent"]
+    E --> F["Knowledge Agent"]
+    F --> G["Shared Investigation State"]
+
+    D --> H["Structured Report"]
+    G --> H
+    H --> I["Evidence Validation"]
+```
+
+## Comparative Agent Evaluation
+
+Both architectures were evaluated using scenarios
+covering regression detection, engineering metrics,
+diagnostic investigation, negative controls, and
+missing evidence.
+
+The expanded benchmark consisted of:
+
+- 8 investigation scenarios
+- 2 repetitions per scenario
+- 32 intended investigation runs
+- 13 successfully paired comparisons
+
+| Metric | Single Agent | Multi-Agent |
+|---|---:|---:|
+| Factual accuracy | 100% | 100% |
+| Evidence grounding | 98.46% | 96.26% |
+| Completeness | 97.12% | 96.35% |
+| Unverifiable claim indicator | 11.16% | 12.89% |
+| Average execution time | 11.65 s | 12.94 s |
+| Average token usage | 5,014 | 6,905 |
+| Successful investigations | 15/16 | 14/16 |
+
+Factual accuracy refers to judged, verifiable claims,
+not the correctness of every generated statement.
+
+Based on these benchmark results, the single-agent
+architecture was selected as the default because it
+provided comparable investigation quality with lower
+latency, token consumption, and implementation complexity.
+
+The multi-agent architecture remains available for
+comparative evaluation.
+
+These results represent a limited project benchmark
+and do not establish universal architectural superiority.
+
+## Application Screenshots
+
+### Investigation Setup
+
+![Investigation setup](docs/screenshots/homepage.png)
+
+### Software Regression Analysis
+
+![Regression analysis](docs/screenshots/regression-analysis.png)
+
+### Automotive Signal Visualization
+
+![Signal visualization](docs/screenshots/signal-visualization.png)
+
+### Diagnostic Event Correlation
+
+![Diagnostic correlation](docs/screenshots/diagnostic-correlation.png)
+
+### Configurable Signal Mapping
+
+![Signal mapping](docs/screenshots/signal-mapping.png)
+
+### AI Investigation Report
+
+![AI investigation](docs/screenshots/ai-investigation.png)
+
+## Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| Python | Core engineering and AI implementation |
+| Pandas / NumPy | Measurement and numerical processing |
+| asammdf | MDF and MF4 measurement processing |
+| LangChain | LLM integration and tool calling |
+| LangGraph | Agent orchestration and state management |
+| ChromaDB | Vector database for knowledge retrieval |
+| OpenAI-compatible LLM | Engineering investigation and report generation |
+| Pydantic | Structured output and data validation |
+| FastAPI | Backend REST API |
+| React | Interactive frontend |
+| Vite | Frontend development and build system |
+| Pytest | Automated testing |
+| Vercel | Frontend deployment |
+| Railway | Backend deployment |
+
+## Testing and Validation
+
+The project includes automated tests for measurement
+processing, engineering algorithms, regression analysis,
+signal mapping, AI orchestration, and report evaluation.
+
+A recorded development test run passed 363 tests.
+
+End-to-end testing also covered:
+
+- Complete regression investigation
+- Diagnostic correlation
+- Session memory
+- Missing evidence handling
+- Invalid input handling
+- Frontend and session persistence
+- Multi-agent investigation
+
+## Local Development
+
+Clone the repository and create a Python virtual
+environment.
+
+Install the dependencies:
+
+```bash
+pip install -r requirements.txt
+pip install -e .
+```
+
+Configure the required backend environment variables,
+including the selected LLM provider credentials.
+
+Start the backend from the project root:
+
+```bash
+python -m uvicorn backend.live:app --reload
+```
+
+Start the frontend in a separate terminal:
+
+```bash
 cd frontend
-node --version
-npm ci
+npm install
 npm run dev
 ```
 
-Open the Local URL printed by Vite, usually http://localhost:5173. Stop the server with Ctrl+C. On later visits only run `npm run dev` inside the frontend directory. If PowerShell blocks npm.ps1, use `npm.cmd ci` and `npm.cmd run dev` or switch to Command Prompt.
+Run the automated tests:
 
-For Excel comparison, keep the existing FastAPI server running. To restart it, open a separate Command Prompt at your project root with the project virtual environment activated and run `python -m uvicorn backend.main:app --reload --reload-dir backend`. Open the URL printed by Vite. Choose Upload files, select both .xlsx workbooks under Test results, and click Compare Excel. Example workbooks are in backend/examples in the Step 1 backend package.
+```bash
+python -m pytest
+```
 
-## First demo investigation
+## Limitations
 
-1. Leave baseline v1.0 and candidate v2.0 selected. You should see 12 tests, a 75% candidate pass rate, 3 regressions and 2 improvements.
-2. Select the Regressions card to filter the table. Click a test ID to update the chart. The filters narrow the table, while the summary always describes all 12 tests.
-3. On AEB_001, open Signal Explorer and choose AEB state. The first rising edges occur at 2.40 s and 3.20 s. The candidate activates 800 ms later in this synthetic trace. Drag to zoom and double-click to reset. CSV exports use seconds, km/h for speed, seconds for TTC and 0/1 for AEB state.
-4. Open AI Investigator and ask "Which diagnostic events occurred?" The radar timeout at 3.12 s is 80 ms before candidate activation. Timing alone does not establish a cause. Only AEB_001 in v2.0 has a demo diagnostic log.
-5. Choose View report and download the Markdown file. The bracketed numbers refer to demo report sections. The current report summarizes the selected fixture independently of the questions asked.
+- The initial engineering analysis focuses on AEB.
+- Measurement analysis requires compatible signal
+  definitions and correct unit mapping.
+- Missing signals may prevent metric extraction.
+- Diagnostic correlation does not establish causation.
+- Retrieved knowledge may include illustrative or
+  synthetic engineering requirements.
+- AI-generated findings require engineering review.
+- The system does not establish formal safety or
+  regulatory compliance.
 
-## How the components work
+AutoTrace AI is an engineering decision-support tool,
+not a replacement for certified automotive validation
+systems.
 
-| Source | Responsibility |
-| --- | --- |
-| src/main.jsx | Mounts React into the root element and loads the font and styles. |
-| src/App.jsx | Owns the selected test, release pair, filters, files and conversations. Header and Releases change the current view and release pair. |
-| src/Overview.jsx | Shows totals, candidate events and test results. A row click tells App which test to select. |
-| src/Signals.jsx | Renders comparisons with Plotly, manages zoom and line visibility, and exports signal samples. |
-| src/Uploads.jsx | Opens a native dialog for choosing, dropping, replacing and removing files before confirming a selection. |
-| src/Investigation.jsx | Displays a rule-based conversation and the downloadable demo report. |
-| src/api.js | Sends the two Excel files to FastAPI via the Vite development proxy. |
-| src/ExcelComparison.jsx | Shows matched and unmatched test IDs and verdict changes from the server. |
-| src/demo.js | Supplies synthetic verdicts, generated samples, events and canned answers. These fixtures are isolated from selected files. |
-| src/styles.css | Combines custom visual styles with Tailwind utilities for layout, spacing and responsive behavior. |
-
-### Why these React features are useful
-
-- `useState` remembers values as the screen updates. When you select AEB_003, App updates the selected ID and passes the corresponding row to the chart and timeline through component inputs called props.
-- `useMemo` keeps the same comparison rows while you type in the search bar. Plotly can keep its zoom because the selected row object stays the same until you change releases or tests.
-- `useRef` gives Plotly the actual chart element. `useEffect` draws the chart after React mounts the element and removes the chart and resize observer when the view changes.
-- The thread key combines baseline, candidate and test ID. This prevents a conversation about one comparison from appearing in another. All conversations and file selections clear on refresh.
-
-## File selection and scope
-
-Compare Excel sends the two selected workbooks to the local backend. Keep locally in demo retains selected files in browser memory only. Other file types stay in the tab in this version. Return to demo restores the synthetic dashboard. The demo uses synthetic traces and rule-based answers. Selection and conversations clear on refresh.
-
-## Check the frontend
-
-Run `npm test` for three focused checks and `npm run build` for a production build. Use `npm run preview` to serve that build locally. Vite may flag the Plotly bundle size. It loads separately from the main interface. No hosting or cloud configuration is included.
+The hosted demonstration may be temporarily unavailable
+due to backend hosting restrictions.
