@@ -24,6 +24,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from tempfile import TemporaryDirectory
 
 from autotraceai.measurement.dataset import discover_channels, load_mapped_measurement
+from functools import lru_cache
+from tempfile import mkdtemp
 
 
 # Middleware checks requests before they reach engineering or AI functions
@@ -335,6 +337,33 @@ def retriever(folder):
         database.index_documents(chunks)
 
         marker.touch()
+
+    return EngineeringRetriever(database)
+
+# @lru_cache(maxsize=1)? : It allows the application to reuse the initialized built-in knowledge retriever instead of rebuilding its vector database for every question.
+# The index is temporary and rebuilt once per backend process when needed. Your existing investigation storage remains unchanged.
+@lru_cache(maxsize=1)
+def builtin_knowledge_retriever():
+
+    from autotraceai.rag.vector_store import EngineeringVectorStore 
+    from autotraceai.rag.retriever import EngineeringRetriever 
+    from autotraceai.rag.documents import load_knowledge_documents 
+
+    knowledge_path = (Path(__file__).resolve().parents[1] / "data" / "knowledge")
+
+    if not knowledge_path.is_dir():
+        return None
+
+    if not any(knowledge_path.glob("*.md")):
+        return None
+
+    chunks = load_knowledge_documents(directory=knowledge_path, chunk_size=80, overlap=15)
+    if not chunks:
+        return None
+
+    database = EngineeringVectorStore(database_path=Path(mkdtemp(prefix="autotrace-knowledge-")))
+
+    database.index_documents(chunks)
 
     return EngineeringRetriever(database)
 
@@ -777,75 +806,124 @@ class Question(BaseModel):
 def expected_tools(query, records, paired, has_docs):
 
     q = query.lower()
-    expected = []
 
-    # Identify explicitly requested releases
+    named = set(
+        re.findall(r"\b(baseline|candidate)\b", q)
+    )
 
-    named = set(re.findall( r"\b(baseline|candidate)\b", q))
-
-    # Consider only available recordings
     sides = [
-        side
-        for side in records
+        side for side in records
         if not named or side in named
     ]
 
-    # Tool selection patterns
+    expected = []
 
     rules = {
-
         "analyze_measurement": (
-            r"\b(signals?|channels?|samples?|"
-            r"sampling|units?|recording duration)\b"
+            r"\b(signals?|channels?|samples?|sampling|"
+            r"units?|recording duration|mappings?|mapped)\b"
         ),
 
         "extract_engineering_metrics": (
             r"\b(ttc|time[- ]to[- ]collision|"
-            r"activation|deactivation|"
-            r"active duration|speed (reduction|drop)|"
-            r"acceleration|deceleration|metrics?)\b"
+            r"activation|deactivation|active duration|"
+            r"speed (reduction|drop)|acceleration|"
+            r"deceleration|metrics?)\b"
         ),
 
-        "correlate_diagnostics": (r"\b(diagnostics?|faults?|warnings?|dtcs?)\b")
-
+        "correlate_diagnostics": (
+            r"\b(diagnostics?|faults?|warnings?|dtcs?)\b"
+        ),
     }
 
+    # AEB functional assessment requires measurement
+    # availability and engineering metric evidence.
 
-    # Check release-specific tools
+    aeb_assessment = (
+        re.search(
+            r"\b(aeb|automatic emergency braking)\b", q
+        )
+        and re.search(
+            r"\b(fail(?:ed|s|ure|ures)?|pass(?:ed|es)?|"
+            r"performance|functionality|verdicts?|"
+            r"operated|operating|work(?:ed|ing)?)\b",
+            q,
+        )
+    )
 
     for tool, pattern in rules.items():
 
-        if re.search(pattern, q):
-            expected.extend((tool, side) for side in sides)
-
+        if re.search(pattern, q) or (
+            aeb_assessment and tool in {
+                "analyze_measurement",
+                "extract_engineering_metrics",
+            }
+        ):
+            expected.extend(
+                (tool, side) for side in sides
+            )
 
     # Software release comparison
-    if paired and re.search(r"\b(regressions?|verdicts?|pass|fail|compare releases)\b", q):
-        expected.append( ("compare_software_releases", None) )
 
-    # Engineering knowledge retrieval
-    if has_docs and re.search(r"\b(requirements?|specifications?|pdfs?|documents?)\b", q):
-        expected.append(("search_engineering_knowledge", None))
+    if paired and re.search(
+        r"\b(regressions?|verdicts?|pass(?:ed|es)?|"
+        r"fail(?:ed|s)?|compare releases)\b", q
+    ):
+        expected.append(
+            ("compare_software_releases", None)
+        )
 
-    return expected
+    # Knowledge retrieval is no longer dependent
+    # on whether the user uploaded PDFs.
+
+    if re.search(
+        r"\b(knowledge|rag|requirements?|specifications?|"
+        r"pdfs?|documents?|engineering significance|"
+        r"technical background|definitions?|define|"
+        r"what is (?:aeb|ttc|time[- ]to[- ]collision)|"
+        r"what does (?:aeb|ttc) mean)\b",
+        q,
+    ):
+        expected.append(
+            ("search_engineering_knowledge", None)
+        )
+
+    return list(dict.fromkeys(expected))
 
 
 # Validate executed engineering tools
 def coverage_note(expected, bundle):
 
-    completed = {
-        (
-            record["tool"],
-            (record.get("arguments") or {}).get(
-                "release"
-            )
-        )
-        for record in bundle.get("evidence", [])
-        if record.get("status") == "success"
-    }
+    completed = set()
+    knowledge_passages = False
 
+    for record in bundle.get("evidence", []):
 
-    # Identify missing executions
+        if record.get("status") != "success":
+            continue
+
+        tool = record["tool"]
+
+        side = (record.get("arguments") or {}).get("release")
+
+        completed.add((tool, side))
+
+        if tool == "search_engineering_knowledge":
+
+            result = record.get("result")
+
+            try:
+                if isinstance(result, str):
+                    result = json.loads(result)
+
+            except (TypeError, ValueError):
+                continue
+
+            if (
+                isinstance(result, dict)
+                and result.get("retrieved_chunks")
+            ):
+                knowledge_passages = True
 
     missing = [
         f"{tool} ({side})" if side else tool
@@ -853,16 +931,78 @@ def coverage_note(expected, bundle):
         if (tool, side) not in completed
     ]
 
-
-    # Add a warning when coverage is incomplete
+    notes = []
 
     if missing:
+        notes.append(
+            "No successful tool result for "
+            + ", ".join(missing)
+            + "."
+        )
 
-        note = ("No successful tool result for " + ", ".join(missing) + ".")
-        bundle["report"].setdefault("limitations", []).append(note)
-        return "\n\n**Coverage warning** " + note
+    knowledge = ("search_engineering_knowledge", None)
+
+    if (
+        knowledge in expected
+        and knowledge in completed
+        and not knowledge_passages
+    ):
+        notes.append("Knowledge retrieval returned no passages.")
+
+    report = bundle["report"]
+
+    # Withhold conclusions when required coverage
+    # is incomplete.
+
+    if notes:
+
+        report["summary"] = {
+            "text": (
+                "Required engineering evidence was not obtained. "
+                "No verified conclusion is issued in this turn."
+            ),
+            "evidence_refs": [],
+        }
+
+        for field in (
+            "confirmed_findings",
+            "relevant_requirements",
+            "possible_causes",
+            "recommended_checks",
+        ):
+            report[field] = []
+
+        report["limitations"] = notes + [
+            (
+                "Collected tool outputs are preserved for review. "
+                "Incomplete evidence is not a pass/fail verdict."
+            )
+        ]
+
+    # Withhold summaries that have no evidence references.
+
+    elif expected and not report["summary"].get("evidence_refs"):
+
+        notes.append(
+            "The generated summary had no evidence "
+            "references and was withheld."
+        )
+
+        report["summary"] = {
+            "text": (
+                "Review the evidence-linked findings "
+                "and limitations below."
+            ),
+            "evidence_refs": [],
+        }
+
+        report.setdefault("limitations", []).extend(notes)
+
+    if notes:
+        return "\n\n**Coverage warning** " + " ".join(notes)
 
     return ""
+
 # Recording-only investigation tools
 
 def recording_tools(run, search):
@@ -1023,36 +1163,72 @@ def ask(run_id: UUID, body: Question):
 
 
         # PDF knowledge retrieval tool
-
         @tool
         def search_engineering_knowledge(
             query: str,
-            top_k: int = 3
+            top_k: int = 3,
         ) -> str:
 
-            """
-            Search uploaded PDF documents.
-            Treat retrieved passages as unverified evidence only.
-            """
+            """Search uploaded references and built-in engineering knowledge."""
 
+            limit = max(1, min(top_k, 5))
             hits = []
+
+            # Prioritize user-uploaded reference documents.
 
             if run["docs"]:
 
-                hits = retrieve_reference_pages(folder, query, top_k=top_k)
+                uploaded_hits = retrieve_reference_pages(
+                    folder,
+                    query,
+                    top_k=limit,
+                )
 
+                hits.extend([
+                    {
+                        **hit,
+                        "source_type": "uploaded_pdf",
+                        "source_authority": "Uploaded reference, unverified",
+                    }
+                    for hit in uploaded_hits
+                ])
+
+            # Fill remaining retrieval capacity using the
+            # built-in engineering knowledge base.
+
+            remaining = limit - len(hits)
+
+            if remaining > 0:
+
+                knowledge = builtin_knowledge_retriever()
+
+                if knowledge is not None:
+
+                    builtin_hits = jsonable_encoder(knowledge.retrieve( query, top_k=remaining))
+
+                    hits.extend([
+                        {
+                            **hit,
+                            "source_type": "builtin_knowledge",
+                            "source_authority": (
+                                "Illustrative engineering knowledge"
+                            ),
+                        }
+                        for hit in builtin_hits
+                    ])
 
             return json.dumps(
-
                 jsonable_encoder({
-
                     "query": query,
-                    "source_authority": ("Uploaded reference documents, unverified"),
                     "sources": run["docs"],
-                    "retrieved_chunks": hits
-
+                    "retrieved_chunks": hits,
+                    "knowledge_available": bool(hits),
+                    "source_authority": (
+                        "Uploaded references and illustrative "
+                        "engineering knowledge are not proof "
+                        "of measured vehicle performance."
+                    ),
                 })
-
             )
 
 
@@ -1150,6 +1326,25 @@ def ask(run_id: UUID, body: Question):
 
             # Determine expected tool coverage
             expected = expected_tools(query=query, records=records, paired=paired, has_docs=bool(run["docs"]))
+
+            if expected:
+
+                required = ", ".join(
+                    f"{tool} (release={side})" if side else tool
+                    for tool, side in expected
+                )
+
+                prompt += (
+                    "\n\nRequired current-turn tool calls: "
+                    + required +
+                    ". Execute these tools before report generation. "
+                    "Support engineering claims and factual summaries "
+                    "with current-turn evidence references. "
+                    "Do not claim that knowledge was retrieved if "
+                    "the retrieval tool returned no passages. "
+                    "Missing measurement evidence does not establish "
+                    "a system failure or pass/fail verdict."
+                )
             
             if expected:
 
@@ -1210,10 +1405,15 @@ def ask(run_id: UUID, body: Question):
             # Verify tool execution coverage
             warning = coverage_note(expected=expected, bundle=bundle)
 
+            if warning:
+                from autotraceai.ai.reports import render_markdown
+                report = render_markdown(bundle)
 
-            # Save the final investigation response
-
-            turn = {"query": query, "report": report + warning, "structured": bundle}
+            turn = {
+                "query": query,
+                "report": report,
+                "structured": bundle,
+            }
 
             run["turns"].append(jsonable_encoder(turn))
             write(folder / "run.json", run)
