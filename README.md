@@ -12,7 +12,15 @@ generation (RAG), and LangGraph-based agent orchestration
 to investigate software regressions and generate
 evidence-grounded engineering reports.
 
-[Live Application](https://autotrace-ai-beta.vercel.app/)
+## Application Demo
+
+[Watch the AutoTrace AI demonstration](docs/demo/autotrace-ai-demo.mp4)
+
+The demonstration covers software regression detection,
+engineering metric extraction, diagnostic correlation,
+AI-based investigation, and missing evidence handling.
+
+[Application](https://autotrace-ai-beta.vercel.app/)
 
 ## Problem Statement
 
@@ -77,6 +85,9 @@ Braking (AEB) software validation.
 - Evidence-grounded structured reports
 - Evidence reference validation
 - Agent architecture benchmarking
+- Current-turn tool execution coverage validation
+- Safe report fallback for failed evidence validation
+- Built-in engineering knowledge and uploaded PDF retrieval
 
 ## System Architecture
 
@@ -85,45 +96,103 @@ flowchart TD
     A["Testing Engineer"] --> B["React Frontend"]
     B --> C["FastAPI Backend"]
 
-    C --> D["Measurement Processing"]
-    C --> E["Engineering Intelligence"]
-    C --> F["Knowledge Base"]
+    C --> D["Automotive Measurement Processing"]
+    D --> E["Deterministic Engineering Intelligence"]
 
-    D --> E
-
+    C --> F["Built-in Knowledge and Reference PDFs"]
     F --> G["Document Chunking and Embeddings"]
     G --> H["ChromaDB Vector Store"]
+    H --> R["Knowledge Retrieval"]
 
-    C --> I["LangGraph Investigation"]
-    I --> J["LLM Tool Calling"]
-    J --> D
-    J --> E
-    J --> H
+    C --> P["Expected Tool Coverage Planning"]
+    P --> I["LangGraph Investigation"]
 
-    I --> K["Investigation State and Memory"]
-    I --> L["Structured Report Generation"]
-    L --> M["Evidence Validation"]
-    M --> B
+    I --> S["Single Agent or Specialized Agents"]
+    I <--> K["Shared Investigation State and Session Memory"]
+
+    S --> J["LLM Tool Calling"]
+    J <--> D
+    J <--> E
+    J <--> R
+
+    S --> L["Structured Report Generation"]
+    L --> M["Evidence Reference and Scope Validation"]
+    M --> N["Tool Coverage Verification"]
+
+    N --> O["Validated or Limited Investigation Report"]
+    O --> B
 ```
+
+AutoTrace AI follows a hybrid engineering and AI architecture.
+Deterministic algorithms process automotive measurements and
+calculate engineering metrics, while LangGraph orchestrates
+LLM-based investigations through engineering and knowledge
+retrieval tools.
+
+The single-agent architecture is used by default. An optional
+multi-agent architecture separates engineering investigation
+and knowledge retrieval tasks using shared investigation state.
+
+Engineering knowledge is retrieved from built-in documents
+and user-uploaded reference PDFs. Evidence validation and
+tool coverage checks help prevent unsupported conclusions.
+
 
 ## Investigation Workflow
 
 ```mermaid
 flowchart TD
-    A["Upload Measurement Files"] --> B["Discover and Map Signals"]
-    B --> C["Validate and Normalize Signals"]
-    C --> D["Extract Engineering Metrics"]
-    D --> E["Compare Releases and Correlate Diagnostics"]
-    E --> F["AI Investigation"]
-    G["Knowledge Retrieval"] --> F
-    F --> H["Validate Evidence References"]
-    H --> I["Structured Investigation Report"]
+    A["Upload Recordings and Optional Supporting Files"] --> B["Discover and Map Signals"]
+    B --> C["Validate and Normalize Available Signals"]
+    C --> D["Extract Available Engineering Metrics"]
+
+    D --> E{"Comparable Releases Available?"}
+
+    E -->|Yes| F["Compare Software Releases and Metrics"]
+    E -->|No| G["Recording-Only Analysis"]
+
+    F --> H["Correlate Diagnostic Events if Available"]
+    G --> H
+
+    H --> I["Engineering Dashboard and User Query"]
+    I --> J["Determine Expected Engineering and Knowledge Tools"]
+    J --> K["LangGraph AI Investigation"]
+
+    K --> L["Collect Engineering and Retrieved Knowledge Evidence"]
+    L --> M["Generate Structured Investigation Report"]
+
+    M --> N{"Evidence Validation Passed?"}
+    N -->|Yes| P{"Required Tool Coverage Complete?"}
+    N -->|First Failure| O["Request One Report Correction"]
+    O --> M
+
+    N -->|Correction Failed| Q["Generate Limited Report"]
+    P -->|No| Q
+    P -->|Yes| R["Return Validated Report"]
+
+    Q --> S["Display Report, Evidence and Limitations"]
+    R --> S
+
+    S -->|Follow-up Investigation| I
 ```
 
-The AI agent can invoke engineering tools on demand,
+The AI agent invokes engineering and knowledge retrieval tools
 depending on the user's investigation query and available
 evidence. Not every investigation requires all processing
 or comparison steps.
+
+Missing signals, unavailable engineering metrics, unsuccessful
+tool executions, and incomplete evidence are explicitly handled
+rather than treated as proof of system failure.
+
+If report validation fails after one correction attempt, or
+required tool coverage is incomplete, the system withholds
+unsupported conclusions and returns a limited investigation
+report while preserving collected evidence.
+
+Investigation history and session memory support follow-up
+questions without requiring the engineer to restart the
+entire investigation.
 
 ## Supported Input Formats
 
