@@ -202,11 +202,18 @@ def enforce_formal_assessment_scope(report: InvestigationReport) -> Investigatio
     return report.model_copy(update=updates)
 
 # structured report generation
+# After deploying: the failure raised a RuntimeError. Now, it generates a deterministic fallback report, preserves the original collected evidence, and explicitly withholds unvalidated engineering conclusions
+# It also provides the LLM with the actual allowed evidence references during correction
 def generate_structured_report(llm, query: str, evidence, context=None):
 
     catalog = build_evidence_catalog(evidence)
 
-    # internal API identifiers are excluded from the prompt.
+    valid_refs = sorted({
+        record["reference"]
+        for record in catalog
+        if record["status"] == "success"
+    })
+
     report_evidence = [
         {
             key: value
@@ -215,20 +222,33 @@ def generate_structured_report(llm, query: str, evidence, context=None):
         }
         for record in catalog
     ]
-    # using built in LangChain method 'with_structured_output()' that configures specified schema
-    # method="json_schema" : openAI's native structured output capability
-    structured_llm = llm.with_structured_output(InvestigationReport, method="json_schema", strict=True)
+
+    structured_llm = llm.with_structured_output(
+        InvestigationReport,
+        method="json_schema",
+        strict=True,
+    )
 
     payload = {
         "query": query,
         "evidence": report_evidence,
         "context": context or {},
     }
-    # following will return validated 'InvestigationReport' objcet
-    # then model_dump() will convert the pydantic object into dictionary so that it can be stored in LangGraph state and serialize as JSON
+
     messages = [
-        SystemMessage(content=STRUCTURED_REPORT_PROMPT),
-        HumanMessage(content=json.dumps( payload, indent=2, default=str)),
+        SystemMessage(
+            content=STRUCTURED_REPORT_PROMPT + 
+            "\nBase engineering claims on successful evidence "
+            "in the current catalog. Conversation history is "
+            "context, not a substitute for tool evidence. "
+            "If no successful evidence exists, leave confirmed "
+            "findings, relevant requirements and possible causes "
+            "empty. Do not conclude that AEB failed or passed "
+            "without supporting evidence."
+        ),
+        HumanMessage(
+            content=json.dumps(payload, indent=2, default=str)
+        ),
     ]
 
     for attempt in range(1, 3):
@@ -236,38 +256,82 @@ def generate_structured_report(llm, query: str, evidence, context=None):
         report = structured_llm.invoke(messages)
 
         if not isinstance(report, InvestigationReport):
-            raise RuntimeError("Structured report generation failed.")
+            raise RuntimeError(
+                "Structured report generation failed."
+            )
 
         try:
             report = enforce_formal_assessment_scope(report)
             validate_evidence_references(report, catalog)
-            
-        # The correction step runs only when evidence reference validation fails. It never allows an invalid report to pass.
+
         except ValueError as exc:
 
-            if attempt == 2:
-                raise RuntimeError(f"Report validation failed after one correction: {exc}") from exc
+            # First failure: request a correction
+            if attempt == 1:
 
-            messages.append(
-                HumanMessage(content=json.dumps({"previous_report": report.model_dump( mode="json"),
-                    "validation_error": str(exc),
-                    "instruction": (
-                        "Correct using only the supplied evidence."
-                        "Remove unsupported claims or describe "
-                        "missing evidence in limitations. "
-                        "Do not invent references."
+                messages.append(
+                    HumanMessage(
+                        content=json.dumps({
+                            "previous_report": report.model_dump(
+                                mode="json"
+                            ),
+                            "validation_error": str(exc),
+                            "allowed_evidence_refs": valid_refs,
+                            "instruction": (
+                                "Every confirmed finding, relevant "
+                                "requirement and possible cause must "
+                                "cite directly supporting evidence "
+                                "from the allowed references. "
+                                "Remove claims that cannot be supported. "
+                                "If no allowed references exist, "
+                                "leave these lists empty. "
+                                "Do not invent references or present "
+                                "conversation history as new tool evidence. "
+                                "Explain limitations without inferring "
+                                "an AEB verdict."
+                            ),
+                        })
+                    )
+                )
+
+                continue
+
+            # Second failure: deterministic safe fallback
+            report = InvestigationReport(
+                summary=ReportItem(
+                    text=(
+                        "The AI-generated report could not be "
+                        "validated. No engineering conclusion "
+                        "is issued in this turn."
                     ),
-                }))
+                    evidence_refs=[],
+                ),
+                confirmed_findings=[],
+                relevant_requirements=[],
+                possible_causes=[],
+                recommended_checks=[],
+                limitations=[
+                    (
+                        "Evidence-reference validation failed "
+                        "after one correction. Unvalidated findings "
+                        "were withheld. This is not a verdict "
+                        "on AEB performance."
+                    ),
+                    (
+                        "Review the available evidence sources "
+                        "or retry the investigation."
+                    ),
+                ],
             )
 
-        else:
+            validate_evidence_references(report, catalog)
 
-            return {
-                "query": query,
-                "report": report.model_dump(mode="json"),
-                "evidence": catalog,
-                "report_generation_attempts": attempt,
-            }
+        return {
+            "query": query,
+            "report": report.model_dump(mode="json"),
+            "evidence": catalog,
+            "report_generation_attempts": attempt,
+        }
 
 # generating a human readable report
 # markdown report is generated deterministically from the structured report, so don't need another LLM call to format it
